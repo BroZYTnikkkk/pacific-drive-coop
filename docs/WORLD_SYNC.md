@@ -29,6 +29,22 @@ shared save still matters for everything the client game keeps itself (progressi
 Next: replicate every generated class (cars + parts, props, destructibles, containers), check visuals, interaction
 (doors, trunks of abandoned cars, looting), and traffic; then remove the client's own duplicates if any appear.
 
+## Experiment exp297 (2026-12-13): is a zone the same when loaded from the same save? No.
+Both test copies standalone (co-op mod off), slot 1 = a save taken inside a zone (Rural_Forest_Bridge_Elf_01),
+snapshot of every actor 45 s after the load (`snapshot <tag> 50`, compared with `dev/snapdiff.ps1`).
+- The game loads the newest checkpoint `odsave<N>-backup-<date>.sav`, not `odsave<N>.sav`: copy the backups too
+  when giving player 2 the host's save (a copy with an older backup of its own loaded another zone).
+- The zone scene is not in the save ("FAILED TO LOAD V4 (Map) SCENE DATA"): the game generates it again on load.
+- Random state: `BP_RandomManager_C.StreamSeeds` (saved) feed `RandomState` channels 0-15; `DrivingGameInstance`
+  `MasterSeed` is rolled per launch (751, 3640 in the menu) and set from the save on load (9761 here).
+- Same checkpoint, same map, same saved seeds: copy 1 vs copy 2, and copy 1 vs **copy 1 again**, give different
+  worlds (gas barrels 203 vs 202, none in the same 50 uu cell; landmines, cars, parts, even the player car ~170 m
+  apart; no common offset). Pinning MasterSeed and all 16 channels before the load (run C1/C2) changes nothing.
+  The route-state generation hooks never fire on a load. Generation uses randomness outside these streams
+  (or depends on load order), so "same seed = same world" does not hold.
+- Consequence: the zone must come from the host (engine replication of the host's actors, as worldrep does), not
+  from a shared seed. Results and scripts: `results/exp297-determinism` (local).
+
 ## Experiment exp94: every generated actor (mod module `worldrep.lua`)
 Host: every actor without `RF_WasLoaded` -> `SetReplicates`, `SetReplicateMovement`, relevant to 1.5 km, 2 updates
 per second; skipped: items (mirrored by the mod), pawns, the player car and everything attached to it, child

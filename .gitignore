@@ -9,3 +9,6 @@ dev.txt
 cmd.txt
 cmd.tmp
 out.txt
+
+# C++ build output
+cpp/build_*/

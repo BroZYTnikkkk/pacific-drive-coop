@@ -1,0 +1,67 @@
+# PDCoop v2: plan (2026-12-14)
+
+Why a rewrite: the friend playtest of v0.9.0-test (2026-11-13) was unplayable although the automated suite was
+green. Root cause: a hybrid. Player 2 was an Unreal network client whose single-player Blueprint logic still ran
+(own car, own seating, own pause, own damage), and the mod undid the effects afterwards (dedupe, undo seats,
+remove twins, placement fixes): every fix made the next bug. The tests ran two copies on one PC with bots, no
+latency, and checked log lines, not what a player sees.
+
+exp297 (see `WORLD_SYNC.md`) ruled out "two standalone games on a shared seed": the same save gives a different
+zone on every load. The world has to come from the host.
+
+## Principles
+1. **One game, the host's.** Player 2 is a thin Unreal client. Single-player logic that would fight the host is
+   switched off at the source on player 2 (C++ pre-hook, `PreventOriginalFunctionCall`), never undone after.
+2. **Engine replication first** for what the engine can replicate (pawns, the car, generated world actors). Our own
+   messages only for what it cannot (game events, item data, UI state).
+3. **Events, not polling** (owner's rule): when the host opens a door, player 2's door starts opening the same way
+   at the same moment; state is only the check afterwards. Messages are small events; only the join snapshot is big.
+4. **Local prediction** for player 2's own actions where waiting for the host feels slow (owner's rule); the host
+   stays the truth for shared state.
+5. **Every step ends with a test under bad network** (chaos relay: 100-150 ms, jitter, 2-3 % loss) and a visual
+   check (screenshots both sides), plus one short human check per milestone. A green log is not a pass.
+6. **One source of truth:** code lives in this repository (branch `v2`), nothing edited outside git.
+
+## Who does what
+| Part | Language | What |
+|---|---|---|
+| `cpp/PDCoopCore` | C++ (UE4SS v4.0.0 C++ mod) | session (host, join, re-host after map change); transport: the game's UE connection over Steam P2P (relay, invite) or direct UDP, plus our own message lanes (reliable / unreliable / latest-only, priorities); message API for Lua; player 2 blocklist (pre-hooks that cancel single-player functions); crash guards in native code (item `Instance` on replicated proxies); object index by class (NotifyOnNewObject) instead of full scans; diagnostics (state digest, flight recorder) |
+| `mod/PDCoopNet/Scripts` (new) | Lua | game features on top of the C++ API: car seats and doors, zone doors and props, items, trunk, health / down / revive, pause, cutscenes; hot reload while the game runs |
+| `pak/` | UE 4.27 assets | only assets we need (body material, step sounds); the message channel moves to C++ |
+
+UE4SS: we build and ship our own UE4SS v4.0.0 (`C:\PDCoop\ue4ss-src`, needs the Epic-linked GitHub account); C++
+mods must match its ABI.
+
+## Steps (each one: mod works, tests green under chaos, screenshots looked at)
+0. **Foundation.** Done: build environment, UE4SS v4 built, `PDCoopCore` loads in the game. Next: Lua <-> C++
+   bridge, message lanes over a direct UDP socket, chaos relay between the two test copies (coop-anything
+   `tools/chaos`), test runner with screenshots. Exit: 10 000 messages each way under `bad` profile: in order,
+   none lost, latest-only lane drops stale values.
+1. **Session and bodies.** Host opens the map, player 2 joins (direct IP), player 2's own car / world generation /
+   seating / game-mode-only calls are blocked at the source; both walk and see each other's animated body.
+   Exit: scripted walk, positions within tolerance both ways, screenshots, under chaos.
+2. **The car.** Host drives, player 2 rides, gets in and out through the passenger door, smooth car on player 2's
+   side under lag. Exit: 3 min drive loop, 10 in/out cycles, no sinking, flying or stuck players.
+3. **The zone.** Host's generated content replicated (proven by worldrep), doors and props as events, items picked
+   up and dropped once. Exit: world coverage, door and pickup tests under chaos.
+4. **Health.** Damage per player (never "one HP for two"), down / revive / team death, mines and hazards.
+5. **The rest of a run.** Trunk and inventory, pause, intro and cutscenes, garage <-> zone travel and re-host,
+   player 2's progress saved on the host.
+6. **Steam.** Join by Steam invite through the Steam relay (no port, no VPN). Needs a second Steam account or the
+   friend for the real test; loopback mode for automated tests.
+7. **Playtest with the friend**, then release.
+
+## Carried over from v1 (knowledge, not code)
+Hook points, class paths, crash causes and fixes are in `HANDOFF.md` (local) and coop-anything
+`games/pacific-drive/NOTES.md`: e.g. the pause crash 0x178 (remote controllers need a PlayerInput), damage via
+`AC_PlayerHealthReceiverHelper` / car dispatcher, seat entry points and exit spot, door Blueprint events, BP-hook
+quirks (re-hook after class reload, notify hooks off the game thread), worldrep rules (skip items / pawns / player
+car / child actors; never change movement quantization on one side). Owner decisions that stay: mine damage on
+player 2's side, shared pause menu, seats "variant a" (E on a door opens it, E on the seat sits), host orange /
+player 2 blue.
+
+## Risks
+- Blocking a Blueprint function on player 2 can break a chain that something else needs: block narrowly, log
+  every block, keep a switch per block.
+- UE4SS v4 is new for this game: it loads (2026-12-14); old Lua mods are not ported, they are rewritten.
+- Steam needs two accounts for a real test.

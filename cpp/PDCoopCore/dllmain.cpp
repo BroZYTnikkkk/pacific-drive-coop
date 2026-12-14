@@ -1,5 +1,6 @@
 // PDCoopCore: C++ core of the Pacific Drive co-op mod (UE4SS C++ mod).
 // Gives our Lua mods (names starting with "PDCoop") the global table PDC: the message transport (Net.cpp).
+#include "Guard.hpp"
 #include "LuaApi.hpp"
 #include "Net.hpp"
 
@@ -18,7 +19,7 @@ class PDCoopCore : public CppUserModBase
     PDCoopCore() : CppUserModBase()
     {
         ModName = STR("PDCoopCore");
-        ModVersion = STR("0.1.0");
+        ModVersion = STR("0.2.0");
         ModDescription = STR("Pacific Drive co-op: C++ core");
         ModAuthors = STR("PDCoop");
         Output::send<LogLevel::Verbose>(STR("[PDCoopCore] loaded {}\n"), ModVersion);
@@ -34,6 +35,7 @@ class PDCoopCore : public CppUserModBase
         auto cls = UObjectGlobals::StaticFindObject<UObject*>(nullptr, nullptr, STR("/Script/PenDriverPro.DrivingGameInstance"));
         Output::send<LogLevel::Verbose>(STR("[PDCoopCore] unreal init, DrivingGameInstance class: {}\n"),
                                         cls ? cls->GetFullName() : STR("not found"));
+        PDCoop::Guard::install();
     }
 
     auto on_lua_start(StringViewType mod_name,

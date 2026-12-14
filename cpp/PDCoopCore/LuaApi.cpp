@@ -8,8 +8,14 @@
 //                                               outbox=, inbox=, peers={ {id=, rtt=, loss=} } }
 //   PDC.now()                              -> milliseconds (monotonic, float)
 //   PDC.log(text)                          -> writes "[PDCoopCore] text" to the UE4SS log
+// Guard (Guard.cpp): stop single-player Blueprint functions at the source, find who spawns what
+//   PDC.block(functionPath [, mode="local"]) -> true | nil, err   mode "local": only on objects this machine made, "proxy": only on others' replicated actors, "all"
+//   PDC.unblock(functionPath) -> bool;  PDC.clearBlocks();  PDC.blocks() -> { {path=, mode=, hits=, passed=} }
+//   PDC.traceSpawns(classNamePart)  log the Blueprint call stack when such an actor begins play ("" = stop all)
+//   PDC.traceCalls(part)   log calls of Blueprint functions whose "OwnerClass:Function" contains part ("" = stop all)
 // The functions never raise Lua errors (no longjmp across C++ frames): bad arguments give nil, err.
 #include "LuaApi.hpp"
+#include "Guard.hpp"
 #include "Net.hpp"
 
 #include <DynamicOutput/DynamicOutput.hpp>
@@ -188,6 +194,65 @@ namespace PDCoop
             RC::Output::send(STR("[PDCoopCore] {}\n"), wide);
             return 0;
         }
+        int l_block(lua_State* L)
+        {
+            std::string path, mode = "local";
+            if (!arg_string(L, 1, path)) return fail(L, "PDC.block(functionPath [, mode])");
+            if (!lua_isnoneornil(L, 2) && !arg_string(L, 2, mode)) return fail(L, "mode must be a string");
+            auto error = Guard::block(path, mode);
+            if (!error.empty()) return fail(L, error);
+            lua_pushboolean(L, 1);
+            return 1;
+        }
+
+        int l_unblock(lua_State* L)
+        {
+            std::string path;
+            if (!arg_string(L, 1, path)) return fail(L, "PDC.unblock(functionPath)");
+            lua_pushboolean(L, Guard::unblock(path) ? 1 : 0);
+            return 1;
+        }
+
+        int l_clear_blocks(lua_State*)
+        {
+            Guard::clear_blocks();
+            return 0;
+        }
+
+        int l_blocks(lua_State* L)
+        {
+            auto list = Guard::blocks();
+            lua_createtable(L, static_cast<int>(list.size()), 0);
+            lua_Integer i = 0;
+            for (auto& b : list)
+            {
+                lua_createtable(L, 0, 4);
+                set_string(L, "path", b.path);
+                set_string(L, "mode", b.mode);
+                set_int(L, "hits", static_cast<lua_Integer>(b.hits));
+                set_int(L, "passed", static_cast<lua_Integer>(b.passed));
+                lua_rawseti(L, -2, ++i);
+            }
+            return 1;
+        }
+
+        int l_trace_spawns(lua_State* L)
+        {
+            std::string pattern;
+            if (!arg_string(L, 1, pattern)) return fail(L, "PDC.traceSpawns(classNamePart)");
+            Guard::trace_spawns(pattern);
+            lua_pushboolean(L, 1);
+            return 1;
+        }
+
+        int l_trace_calls(lua_State* L)
+        {
+            std::string pattern;
+            if (!arg_string(L, 1, pattern)) return fail(L, "PDC.traceCalls(functionNamePart)");
+            Guard::trace_calls(pattern);
+            lua_pushboolean(L, 1);
+            return 1;
+        }
     } // namespace
 
     auto register_lua_api(lua_State* L) -> void
@@ -202,15 +267,21 @@ namespace PDCoop
                 {"stats", l_stats},
                 {"now", l_now},
                 {"log", l_log},
+                {"block", l_block},
+                {"unblock", l_unblock},
+                {"clearBlocks", l_clear_blocks},
+                {"blocks", l_blocks},
+                {"traceSpawns", l_trace_spawns},
+                {"traceCalls", l_trace_calls},
                 {nullptr, nullptr},
         };
-        lua_createtable(L, 0, 8);
+        lua_createtable(L, 0, 16);
         for (const auto* f = functions; f->name; ++f)
         {
             lua_pushcfunction(L, f->func);
             lua_setfield(L, -2, f->name);
         }
-        lua_pushstring(L, "0.1");
+        lua_pushstring(L, "0.2");
         lua_setfield(L, -2, "version");
         lua_setglobal(L, "PDC");
     }

@@ -45,9 +45,27 @@ mods must match its ABI.
    - `tests/step0/run_ingame.ps1`: the same protocol from Lua inside the game (`PDCoopTransportTest`) against
      netbench. PASS with the game as client and as host on bad_wifi, and as client on hell.
    Not done here: screenshots in the runner (nothing visual yet; comes with step 1), Steam transport (step 6).
-1. **Session and bodies.** Host opens the map, player 2 joins (direct IP), player 2's own car / world generation /
+1. **Session and bodies.** Done (2026-12-14). Host opens the map, player 2 joins (direct IP), player 2's own car / world generation /
    seating / game-mode-only calls are blocked at the source; both walk and see each other's animated body.
    Exit: scripted walk, positions within tolerance both ways, screenshots, under chaos.
+   - Session (`mod/PDCoopNet/Scripts/session.lua`): host `open <map>?listen` from the main menu, player 2
+     `open <ip:port>`; the host spawns and possesses a `PDP_MainCharacter_C` for each remote controller; our channel
+     (`PDC`) connects next to the game's own connection.
+   - Blocking at the source (`cpp/PDCoopCore/Guard.cpp`, list in `blocklist.lua`): a pre-hook on every Blueprint
+     function call (ProcessLocalScriptFunction), matched by function name and owning class, so a block can be set
+     before the class loads. Modes `all`, `local` (own actor, role Authority), `proxy` (someone else's replicated
+     actor; for objects outside an actor, such as the game's managers, the first actor up the call stack decides).
+     Two blocks so far: the level's `BP_CarSpawnpoint` BeginPlay (it spawned player 2 its own car) and
+     `PDP_MainCharacter` BeginPlay on proxies (the host's character set itself up as "the player" on player 2 and
+     took over `BP_MainCharacterManager.CharacterActor`, so player 2's input went to the host's character).
+     Diagnostics: `PDC.traceCalls("Class:Func")` and `PDC.traceSpawns(class)` log who calls / spawns with the
+     Blueprint call stack. World generation and seating come with steps 3 and 2.
+   - Bodies (`bodies.lua`): the mannequin's invisible material is replaced (host orange, player 2 blue). Walking
+     animation needs no code: the game's ALS animation blueprint animates the other player's character itself
+     (screenshots show the stride).
+   - Test `tests/step1/run_pair.ps1 -Test walk [-Profile <chaos>]` (`walktest.lua`): player 2 walks, then the
+     host; each side checks the other's body moved and ends within 50 uu of where that player says it is (positions
+     sent over `PDC`), screenshots of the other's body. PASS without chaos, on bad_wifi 3 of 3 and transatlantic.
 2. **The car.** Host drives, player 2 rides, gets in and out through the passenger door, smooth car on player 2's
    side under lag. Exit: 3 min drive loop, 10 in/out cycles, no sinking, flying or stuck players.
 3. **The zone.** Host's generated content replicated (proven by worldrep), doors and props as events, items picked

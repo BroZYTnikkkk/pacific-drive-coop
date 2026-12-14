@@ -33,10 +33,18 @@ UE4SS: we build and ship our own UE4SS v4.0.0 (`C:\PDCoop\ue4ss-src`, needs the 
 mods must match its ABI.
 
 ## Steps (each one: mod works, tests green under chaos, screenshots looked at)
-0. **Foundation.** Done: build environment, UE4SS v4 built, `PDCoopCore` loads in the game. Next: Lua <-> C++
-   bridge, message lanes over a direct UDP socket, chaos relay between the two test copies (coop-anything
-   `tools/chaos`), test runner with screenshots. Exit: 10 000 messages each way under `bad` profile: in order,
-   none lost, latest-only lane drops stale values.
+0. **Foundation.** Done (2026-12-14). Build environment, UE4SS v4 built, `PDCoopCore` loads in the game and gives
+   Lua mods named `PDCoop*` the global table `PDC` (see `cpp/PDCoopCore/LuaApi.cpp`): `host`, `connect`, `close`,
+   `send(peer, lane, data [, key])`, `poll`, `stats`, `now`, `log`. Transport: ENet 1.3.18 (vendored in
+   `cpp/third_party/enet`, one local patch: capped retransmit backoff) on its own thread, lanes `r` reliable ordered,
+   `u` unreliable, `l` latest-only per key (older values dropped). Tests:
+   - `cpp/tools/netbench.cpp` + `netbench_chaos.py`: the transport without the game through the coop-anything chaos
+     relay. 10 000 reliable + 1 000 latest + 1 000 unreliable each way: PASS on lan, good_wifi, bad_wifi,
+     transatlantic, mobile_tether and hell (hell 9 of 9 after the backoff patch; before it ENet dropped the link
+     under long loss bursts).
+   - `tests/step0/run_ingame.ps1`: the same protocol from Lua inside the game (`PDCoopTransportTest`) against
+     netbench. PASS with the game as client and as host on bad_wifi, and as client on hell.
+   Not done here: screenshots in the runner (nothing visual yet; comes with step 1), Steam transport (step 6).
 1. **Session and bodies.** Host opens the map, player 2 joins (direct IP), player 2's own car / world generation /
    seating / game-mode-only calls are blocked at the source; both walk and see each other's animated body.
    Exit: scripted walk, positions within tolerance both ways, screenshots, under chaos.

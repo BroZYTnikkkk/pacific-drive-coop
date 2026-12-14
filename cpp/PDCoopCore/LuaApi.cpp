@@ -1,0 +1,217 @@
+// Global table PDC for our Lua mods (names starting with "PDCoop"):
+//   PDC.host(port [, maxPeers=3])          -> true | nil, err
+//   PDC.connect(address, port)             -> true | nil, err   (the "connect" event comes through poll)
+//   PDC.close([lingerMs=2000])              sends what is queued first (blocks up to lingerMs), then disconnects
+//   PDC.send(peer, lane, data [, key])     -> bool   peer 0 = everyone / the host; lane "r" | "u" | "l"
+//   PDC.poll([max=4096])                   -> { {t="msg", peer=, lane=, data=, key=} | {t="connect"|"disconnect", peer=} ... }
+//   PDC.stats()                            -> { role=, sent=, received=, sentBytes=, receivedBytes=, latestCollapsed=,
+//                                               outbox=, inbox=, peers={ {id=, rtt=, loss=} } }
+//   PDC.now()                              -> milliseconds (monotonic, float)
+//   PDC.log(text)                          -> writes "[PDCoopCore] text" to the UE4SS log
+// The functions never raise Lua errors (no longjmp across C++ frames): bad arguments give nil, err.
+#include "LuaApi.hpp"
+#include "Net.hpp"
+
+#include <DynamicOutput/DynamicOutput.hpp>
+#include <lua.hpp>
+
+#include <chrono>
+#include <string>
+
+namespace PDCoop
+{
+    namespace
+    {
+        auto arg_string(lua_State* L, int index, std::string& out) -> bool
+        {
+            if (lua_type(L, index) != LUA_TSTRING) return false;
+            size_t len = 0;
+            const char* s = lua_tolstring(L, index, &len);
+            out.assign(s, len);
+            return true;
+        }
+
+        auto arg_int(lua_State* L, int index, lua_Integer fallback, bool required, lua_Integer& out) -> bool
+        {
+            if (lua_isnoneornil(L, index))
+            {
+                out = fallback;
+                return !required;
+            }
+            int ok = 0;
+            out = lua_tointegerx(L, index, &ok);
+            return ok != 0;
+        }
+
+        auto fail(lua_State* L, const std::string& error) -> int
+        {
+            lua_pushnil(L);
+            lua_pushlstring(L, error.data(), error.size());
+            return 2;
+        }
+
+        auto set_string(lua_State* L, const char* field, const std::string& value) -> void
+        {
+            lua_pushlstring(L, value.data(), value.size());
+            lua_setfield(L, -2, field);
+        }
+
+        auto set_number(lua_State* L, const char* field, double value) -> void
+        {
+            lua_pushnumber(L, value);
+            lua_setfield(L, -2, field);
+        }
+
+        auto set_int(lua_State* L, const char* field, lua_Integer value) -> void
+        {
+            lua_pushinteger(L, value);
+            lua_setfield(L, -2, field);
+        }
+
+        int l_host(lua_State* L)
+        {
+            lua_Integer port = 0, max_peers = 0;
+            if (!arg_int(L, 1, 0, true, port) || port <= 0 || port > 65535) return fail(L, "PDC.host(port [, maxPeers])");
+            if (!arg_int(L, 2, 3, false, max_peers) || max_peers < 1 || max_peers > 32) return fail(L, "maxPeers 1..32");
+            auto error = Net::get().host(static_cast<uint16_t>(port), static_cast<uint32_t>(max_peers));
+            if (!error.empty()) return fail(L, error);
+            lua_pushboolean(L, 1);
+            return 1;
+        }
+
+        int l_connect(lua_State* L)
+        {
+            std::string address;
+            lua_Integer port = 0;
+            if (!arg_string(L, 1, address) || !arg_int(L, 2, 0, true, port) || port <= 0 || port > 65535)
+                return fail(L, "PDC.connect(address, port)");
+            auto error = Net::get().connect(address, static_cast<uint16_t>(port));
+            if (!error.empty()) return fail(L, error);
+            lua_pushboolean(L, 1);
+            return 1;
+        }
+
+        int l_close(lua_State* L)
+        {
+            lua_Integer linger = 0;
+            if (!arg_int(L, 1, 2000, false, linger) || linger < 0 || linger > 60000) linger = 2000;
+            Net::get().close(static_cast<uint32_t>(linger));
+            return 0;
+        }
+
+        int l_send(lua_State* L)
+        {
+            lua_Integer peer = 0;
+            std::string lane_text, data, key;
+            if (!arg_int(L, 1, 0, true, peer) || peer < 0 || !arg_string(L, 2, lane_text) || !arg_string(L, 3, data))
+                return fail(L, "PDC.send(peer, lane, data [, key])");
+            Lane lane;
+            if (lane_text == "r") lane = Lane::Reliable;
+            else if (lane_text == "u") lane = Lane::Unreliable;
+            else if (lane_text == "l") lane = Lane::Latest;
+            else return fail(L, "lane must be \"r\", \"u\" or \"l\"");
+            if (lane == Lane::Latest && !arg_string(L, 4, key)) return fail(L, "the latest lane needs a key");
+            lua_pushboolean(L, Net::get().send(static_cast<uint32_t>(peer), lane, std::move(key), std::move(data)) ? 1 : 0);
+            return 1;
+        }
+
+        int l_poll(lua_State* L)
+        {
+            lua_Integer max_events = 0;
+            if (!arg_int(L, 1, 4096, false, max_events) || max_events < 1) max_events = 4096;
+            auto events = Net::get().poll(static_cast<size_t>(max_events));
+            lua_createtable(L, static_cast<int>(events.size()), 0);
+            lua_Integer i = 0;
+            for (auto& e : events)
+            {
+                lua_createtable(L, 0, 5);
+                set_int(L, "peer", e.peer);
+                switch (e.kind)
+                {
+                case Event::Kind::Connect:
+                    set_string(L, "t", "connect");
+                    break;
+                case Event::Kind::Disconnect:
+                    set_string(L, "t", "disconnect");
+                    break;
+                case Event::Kind::Message:
+                    set_string(L, "t", "msg");
+                    set_string(L, "lane", e.lane == Lane::Reliable ? "r" : e.lane == Lane::Unreliable ? "u" : "l");
+                    set_string(L, "data", e.data);
+                    if (e.lane == Lane::Latest) set_string(L, "key", e.key);
+                    break;
+                }
+                lua_rawseti(L, -2, ++i);
+            }
+            return 1;
+        }
+
+        int l_stats(lua_State* L)
+        {
+            auto s = Net::get().stats();
+            lua_createtable(L, 0, 10);
+            set_string(L, "role", s.role);
+            set_int(L, "sent", static_cast<lua_Integer>(s.sent));
+            set_int(L, "received", static_cast<lua_Integer>(s.received));
+            set_int(L, "sentBytes", static_cast<lua_Integer>(s.sent_bytes));
+            set_int(L, "receivedBytes", static_cast<lua_Integer>(s.received_bytes));
+            set_int(L, "latestCollapsed", static_cast<lua_Integer>(s.latest_collapsed));
+            set_int(L, "outbox", static_cast<lua_Integer>(s.outbox));
+            set_int(L, "inbox", static_cast<lua_Integer>(s.inbox));
+            lua_createtable(L, static_cast<int>(s.peers.size()), 0);
+            lua_Integer i = 0;
+            for (auto& p : s.peers)
+            {
+                lua_createtable(L, 0, 3);
+                set_int(L, "id", p.id);
+                set_int(L, "rtt", p.rtt_ms);
+                set_number(L, "loss", p.loss);
+                lua_rawseti(L, -2, ++i);
+            }
+            lua_setfield(L, -2, "peers");
+            return 1;
+        }
+
+        int l_now(lua_State* L)
+        {
+            using namespace std::chrono;
+            static const auto start = steady_clock::now();
+            lua_pushnumber(L, duration<double, std::milli>(steady_clock::now() - start).count());
+            return 1;
+        }
+
+        int l_log(lua_State* L)
+        {
+            std::string text;
+            if (!arg_string(L, 1, text)) return 0;
+            std::wstring wide(text.begin(), text.end());
+            RC::Output::send(STR("[PDCoopCore] {}\n"), wide);
+            return 0;
+        }
+    } // namespace
+
+    auto register_lua_api(lua_State* L) -> void
+    {
+        if (!L) return;
+        static const luaL_Reg functions[] = {
+                {"host", l_host},
+                {"connect", l_connect},
+                {"close", l_close},
+                {"send", l_send},
+                {"poll", l_poll},
+                {"stats", l_stats},
+                {"now", l_now},
+                {"log", l_log},
+                {nullptr, nullptr},
+        };
+        lua_createtable(L, 0, 8);
+        for (const auto* f = functions; f->name; ++f)
+        {
+            lua_pushcfunction(L, f->func);
+            lua_setfield(L, -2, f->name);
+        }
+        lua_pushstring(L, "0.1");
+        lua_setfield(L, -2, "version");
+        lua_setglobal(L, "PDC");
+    }
+} // namespace PDCoop

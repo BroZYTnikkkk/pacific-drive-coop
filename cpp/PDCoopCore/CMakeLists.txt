@@ -9,6 +9,6 @@ target_include_directories(enet PUBLIC ${ENET_DIR}/include)
 target_compile_definitions(enet PRIVATE _WINSOCK_DEPRECATED_NO_WARNINGS NOMINMAX)
 target_link_libraries(enet PUBLIC ws2_32 winmm)
 
-add_library(${TARGET} SHARED dllmain.cpp Net.cpp LuaApi.cpp Guard.cpp)
+add_library(${TARGET} SHARED dllmain.cpp Net.cpp LuaApi.cpp Guard.cpp World.cpp)
 target_include_directories(${TARGET} PRIVATE .)
 target_link_libraries(${TARGET} PUBLIC UE4SS PRIVATE enet)

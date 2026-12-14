@@ -12,13 +12,14 @@
 --   block = on | off                  (client: apply the block list, default on)
 --   test = walk | car                 (automated tests only: walktest.lua, cartest.lua)
 --   carDrive = 40                     (test = car: seconds of driving)
+--   worldrep = on                     (host: replicate the generated world to player 2; off for comparisons)
 local UEHelpers = require("UEHelpers")
 local Util = require("util")
 local log, valid = Util.log, Util.valid
 
 local CFG = Util.readSettings("ue4ss/Mods/PDCoopNet/session.txt", {
     role = "off", map = "/Game/Maps/RunProto/RB_Garage", address = "127.0.0.1:7777",
-    chanHost = "127.0.0.1", chanPort = "7778", traceSpawns = "", traceCalls = "", block = "on", test = "", carDrive = "40",
+    chanHost = "127.0.0.1", chanPort = "7778", traceSpawns = "", traceCalls = "", block = "on", test = "", carDrive = "40", worldrep = "on",
 })
 local ROLE = CFG.role
 log("v2 starting, role=%s map=%s address=%s", ROLE, CFG.map, CFG.address)
@@ -29,6 +30,7 @@ local Bodies = require("bodies")({ role = ROLE })
 local Blocklist = require("blocklist")
 local Seats = require("seats")({ role = ROLE })
 local CarFollow = require("carfollow")({ role = ROLE, peers = function() return Session.peers() end })
+local WorldRep = require("worldrep")({ role = ROLE })
 table.insert(Session.handlers, Seats.onMessage)
 table.insert(Session.handlers, CarFollow.onMessage)
 local TESTS = { walk = "walktest", car = "cartest" }
@@ -47,6 +49,7 @@ local function startCore()
     log("PDC %s", tostring(PDC.version))
     for pattern in CFG.traceSpawns:gmatch("[^,%s]+") do PDC.traceSpawns(pattern) end
     for pattern in CFG.traceCalls:gmatch("[^,%s]+") do PDC.traceCalls(pattern) end
+    if CFG.worldrep ~= "off" then WorldRep.start() end
     return true
 end
 
@@ -59,13 +62,14 @@ local function gameTick()
     Session.tick(worldName, tick)
     if ROLE == "client" and CFG.block ~= "off" then Blocklist.apply(worldName) end
     if Session.inGame(worldName) then
-        if ROLE == "host" then Session.spawnForRemotePlayers() end
+        if ROLE == "host" then Session.spawnForRemotePlayers(); WorldRep.tick() end
         Bodies.update()
         CarFollow.tick()
         Seats.hookInput(worldName)
         if WalkTest then WalkTest.tick(Session.peers()) end
     end
     if tick % 8 == 0 then Session.status(worldName) end
+    if ROLE == "host" and tick % 40 == 0 then log("WORLDREP %s", WorldRep.summary()) end
 end
 
 -- Everything runs on the game thread. Not LoopAsync + ExecuteInGameThread: the async thread then runs Lua in the same

@@ -1,4 +1,5 @@
 #include "Guard.hpp"
+#include "World.hpp"
 
 #include <DynamicOutput/DynamicOutput.hpp>
 #include <Unreal/AActor.hpp>
@@ -197,7 +198,9 @@ namespace PDCoop::Guard
 
         auto on_begin_play(Hook::TCallbackIterationData<void>&, AActor* actor) -> void
         {
-            if (!actor || !g_tracing_spawns.load(std::memory_order_relaxed)) return;
+            if (!actor) return;
+            World::note_begin_play(actor);
+            if (!g_tracing_spawns.load(std::memory_order_relaxed)) return;
             auto* cls = actor->GetClassPrivate();
             if (!cls) return;
             auto class_name = cls->GetName();

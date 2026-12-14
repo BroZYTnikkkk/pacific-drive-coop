@@ -15,6 +15,14 @@ local LIST = {
     -- sent its input (Command Move / Look) to the host's character. A replicated character needs none of it.
     { path = "/Game/Characters/Player/PDP_MainCharacter.PDP_MainCharacter_C:ReceiveBeginPlay", mode = "proxy",
       why = "other players' characters do not set themselves up as the player" },
+    -- exp343/345: level-placed site spawners build their prefab (fences, street lights, benches, spawn points, trees)
+    -- on player 2 too, on top of the host's copy that worldrep replicates (every such class doubled). These level
+    -- actors have role 0 on player 2, so "all".
+    { path = "/Game/Gameplay/Sites/BP_Spawner_Site_Base.BP_Spawner_Site_Base_C:Spawn Prefab", mode = "all",
+      why = "sites come from the host (worldrep)" },
+    -- exp349/350: road intersection spawners do the same (frames, road splines, street lights doubled)
+    { path = "BP_Intersection_Base_Spawner_C:Spawn Prefab", mode = "all",
+      why = "intersections come from the host (worldrep)" },
 }
 
 local M = {}

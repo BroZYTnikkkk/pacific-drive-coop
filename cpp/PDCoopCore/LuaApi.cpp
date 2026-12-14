@@ -13,8 +13,12 @@
 //   PDC.unblock(functionPath) -> bool;  PDC.clearBlocks();  PDC.blocks() -> { {path=, mode=, hits=, passed=} }
 //   PDC.traceSpawns(classNamePart)  log the Blueprint call stack when such an actor begins play ("" = stop all)
 //   PDC.traceCalls(part)   log calls of Blueprint functions whose "OwnerClass:Function" contains part ("" = stop all)
+// World (World.cpp): the actors this game spawns at runtime, as they begin play (host: what to replicate)
+//   PDC.worldCollect(on)  start / stop collecting (clears);  PDC.worldPending() -> count
+//   PDC.worldTake(minAgeMs [, max=500]) -> { {path=, cls=, at=} }  those at least minAgeMs old, oldest first, removed
 // The functions never raise Lua errors (no longjmp across C++ frames): bad arguments give nil, err.
 #include "LuaApi.hpp"
+#include "World.hpp"
 #include "Guard.hpp"
 #include "Net.hpp"
 
@@ -180,9 +184,40 @@ namespace PDCoop
 
         int l_now(lua_State* L)
         {
-            using namespace std::chrono;
-            static const auto start = steady_clock::now();
-            lua_pushnumber(L, duration<double, std::milli>(steady_clock::now() - start).count());
+            lua_pushnumber(L, World::now_ms());
+            return 1;
+        }
+
+        // PDC.worldCollect(on): collect the actors this game spawns at runtime as they begin play (host); clears
+        int l_world_collect(lua_State* L)
+        {
+            World::set_collect(lua_toboolean(L, 1) != 0);
+            return 0;
+        }
+
+        // PDC.worldTake(minAgeMs, max) -> { {path=, cls=, at=}, ... }: collected actors at least minAgeMs old
+        int l_world_take(lua_State* L)
+        {
+            lua_Integer min_age = 0, max_count = 0;
+            if (!arg_int(L, 1, 0, false, min_age) || !arg_int(L, 2, 500, false, max_count))
+                return fail(L, "PDC.worldTake(minAgeMs, max)");
+            auto list = World::take(static_cast<double>(min_age), static_cast<size_t>(max_count > 0 ? max_count : 500));
+            lua_createtable(L, static_cast<int>(list.size()), 0);
+            lua_Integer i = 0;
+            for (auto& e : list)
+            {
+                lua_createtable(L, 0, 3);
+                set_string(L, "path", e.path);
+                set_string(L, "cls", e.cls);
+                set_number(L, "at", e.at);
+                lua_rawseti(L, -2, ++i);
+            }
+            return 1;
+        }
+
+        int l_world_pending(lua_State* L)
+        {
+            lua_pushinteger(L, static_cast<lua_Integer>(World::pending()));
             return 1;
         }
 
@@ -273,9 +308,12 @@ namespace PDCoop
                 {"blocks", l_blocks},
                 {"traceSpawns", l_trace_spawns},
                 {"traceCalls", l_trace_calls},
+                {"worldCollect", l_world_collect},
+                {"worldTake", l_world_take},
+                {"worldPending", l_world_pending},
                 {nullptr, nullptr},
         };
-        lua_createtable(L, 0, 16);
+        lua_createtable(L, 0, 20);
         for (const auto* f = functions; f->name; ++f)
         {
             lua_pushcfunction(L, f->func);

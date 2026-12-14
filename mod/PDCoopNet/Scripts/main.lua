@@ -10,14 +10,15 @@
 --   traceSpawns = Car,Manager         (diagnostics: log who spawns actors of these classes)
 --   traceCalls = Spawn                (diagnostics: log calls of Blueprint functions with this in the name)
 --   block = on | off                  (client: apply the block list, default on)
---   test = walk                       (automated tests only: walktest.lua)
+--   test = walk | car                 (automated tests only: walktest.lua, cartest.lua)
+--   carDrive = 40                     (test = car: seconds of driving)
 local UEHelpers = require("UEHelpers")
 local Util = require("util")
 local log, valid = Util.log, Util.valid
 
 local CFG = Util.readSettings("ue4ss/Mods/PDCoopNet/session.txt", {
     role = "off", map = "/Game/Maps/RunProto/RB_Garage", address = "127.0.0.1:7777",
-    chanHost = "127.0.0.1", chanPort = "7778", traceSpawns = "", traceCalls = "", block = "on", test = "",
+    chanHost = "127.0.0.1", chanPort = "7778", traceSpawns = "", traceCalls = "", block = "on", test = "", carDrive = "40",
 })
 local ROLE = CFG.role
 log("v2 starting, role=%s map=%s address=%s", ROLE, CFG.map, CFG.address)
@@ -26,13 +27,20 @@ if ROLE ~= "host" and ROLE ~= "client" then return end
 local Session = require("session")({ cfg = CFG, role = ROLE })
 local Bodies = require("bodies")({ role = ROLE })
 local Blocklist = require("blocklist")
+local Seats = require("seats")({ role = ROLE })
+local CarFollow = require("carfollow")({ role = ROLE, peers = function() return Session.peers() end })
+table.insert(Session.handlers, Seats.onMessage)
+table.insert(Session.handlers, CarFollow.onMessage)
+local TESTS = { walk = "walktest", car = "cartest" }
 local WalkTest = nil
-if CFG.test == "walk" then
-    WalkTest = require("walktest")({ role = ROLE })
+if TESTS[CFG.test] then
+    WalkTest = require(TESTS[CFG.test])({ role = ROLE, seats = Seats, carFollow = CarFollow,
+        drive = tonumber(CFG.carDrive) })
     table.insert(Session.handlers, WalkTest.onMessage)
 end
 
 local started = false
+local lastWorld = nil
 local function startCore()
     if started or PDC == nil then return started end
     started = true
@@ -47,21 +55,32 @@ local function gameTick()
     tick = tick + 1
     local world = UEHelpers.GetWorld()
     local worldName = valid(world) and world:GetFName():ToString() or "nil"
+    if worldName ~= lastWorld then lastWorld = worldName; CarFollow.reset() end
     Session.tick(worldName, tick)
     if ROLE == "client" and CFG.block ~= "off" then Blocklist.apply(worldName) end
     if Session.inGame(worldName) then
         if ROLE == "host" then Session.spawnForRemotePlayers() end
         Bodies.update()
+        CarFollow.tick()
+        Seats.hookInput(worldName)
         if WalkTest then WalkTest.tick(Session.peers()) end
     end
     if tick % 8 == 0 then Session.status(worldName) end
 end
 
-LoopAsync(250, function()
-    if not startCore() then return false end
-    ExecuteInGameThread(function()
-        local ok, err = pcall(gameTick)
-        if not ok then log("tick error: %s", tostring(err)) end
-    end)
-    return false
+-- Everything runs on the game thread. Not LoopAsync + ExecuteInGameThread: the async thread then runs Lua in the same
+-- Lua state as the game thread and corrupts it (exp313: host crashed in FindAllOf, luaH_set; v1 exp9 the same).
+local pollErrors = 0
+LoopInGameThreadWithDelay(16, function()
+    if not started then return end
+    local ok, err = pcall(Session.poll)
+    if not ok then
+        pollErrors = pollErrors + 1
+        if pollErrors <= 5 then log("poll error: %s", tostring(err)) end
+    end
+end)
+LoopInGameThreadWithDelay(250, function()
+    if not startCore() then return end
+    local ok, err = pcall(gameTick)
+    if not ok then log("tick error: %s", tostring(err)) end
 end)

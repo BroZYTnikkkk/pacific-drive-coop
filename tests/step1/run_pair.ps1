@@ -13,6 +13,8 @@ param(
     [string]$Block = "on",
     [string]$Map = "/Game/Maps/RunProto/RB_Garage",
     [string]$Test = "",
+    [string]$HostTraceCalls = "",
+    [int]$CarDrive = 40,
     [switch]$Keep,
     [string]$Root = "C:\PDCoop"
 )
@@ -39,6 +41,12 @@ function WaitStatus($copy, $pattern, $seconds) {
 }
 
 if (Get-Process PenDriverPro-Win64-Shipping -ErrorAction SilentlyContinue) { throw "a game copy is already running" }
+# a crash reporter left by one of the test copies keeps UE4SS.dll locked: close it (only those of our copies)
+Get-Process CrashReportClient -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Root\client*" } | ForEach-Object {
+    Say "closing crash reporter of a test copy (pid $($_.Id)): a game crashed in an earlier run"
+    Stop-Process -Id $_.Id -Force -Confirm:$false
+    Start-Sleep 2
+}
 
 # deploy to both copies: same UE4SS build, PDCoopCore, PDCoopNet v2, PDCoopDev
 foreach ($copy in "client1", "client2") {
@@ -78,22 +86,24 @@ if ($Profile -ne "") {
         if ($pair[0] -eq "ue") { $clientUe = $ri.listen; $ueRpc = $ri.rpc } else { $clientChan = $ri.listen; $chanRpc = $ri.rpc }
     }
 }
-WriteNoBom (Join-Path (Bin "client1") "ue4ss\Mods\PDCoopNet\session.txt") "role = host`nmap = $Map`nchanPort = $chanPort`ntest = $Test`n"
-WriteNoBom (Join-Path (Bin "client2") "ue4ss\Mods\PDCoopNet\session.txt") "role = client`naddress = 127.0.0.1:$clientUe`nchanHost = 127.0.0.1`nchanPort = $clientChan`ntraceSpawns = $TraceSpawns`ntraceCalls = $TraceCalls`nblock = $Block`ntest = $Test`n"
+WriteNoBom (Join-Path (Bin "client1") "ue4ss\Mods\PDCoopNet\session.txt") "role = host`nmap = $Map`nchanPort = $chanPort`ntest = $Test`ntraceCalls = $HostTraceCalls`ncarDrive = $CarDrive`n"
+WriteNoBom (Join-Path (Bin "client2") "ue4ss\Mods\PDCoopNet\session.txt") "role = client`naddress = 127.0.0.1:$clientUe`nchanHost = 127.0.0.1`nchanPort = $clientChan`ntraceSpawns = $TraceSpawns`ntraceCalls = $TraceCalls`nblock = $Block`ntest = $Test`ncarDrive = $CarDrive`n"
 Say "name=$Name profile='$Profile' ue=$clientUe chan=$clientChan traceSpawns='$TraceSpawns' traceCalls='$TraceCalls' block=$Block"
 
 $gameArgs = @("-NotInstalled", "-windowed", "-ResX=960", "-ResY=540", "-log", "-dx11")
 $exe1 = Join-Path (Bin "client1") "PenDriverPro-Win64-Shipping.exe"
 $exe2 = Join-Path (Bin "client2") "PenDriverPro-Win64-Shipping.exe"
+$startedAt = Get-Date
 try {
     Start-Process $exe1 -ArgumentList ($gameArgs + "-WinX=0", "-WinY=40") -WorkingDirectory (Bin "client1") | Out-Null
     Say "host started"
-    $s = WaitStatus "client1" "PDC2\|host\|RB_Garage\|server=true" 300
+    $world = ($Map -split "/")[-1]
+    $s = WaitStatus "client1" "PDC2\|host\|$world\|server=true" 300
     Say "host: $s"
-    if ($s -notmatch "server=true") { throw "host did not reach a listen garage" }
+    if ($s -notmatch "server=true") { throw "host did not reach a listen $world" }
     Start-Process $exe2 -ArgumentList ($gameArgs + "-WinX=960", "-WinY=40") -WorkingDirectory (Bin "client2") | Out-Null
     Say "player 2 started"
-    $s = WaitStatus "client2" "PDC2\|client\|RB_Garage\|" 300
+    $s = WaitStatus "client2" "PDC2\|client\|$world\|" 300
     Say "player 2: $s"
     if ($Test -eq "walk") {
         foreach ($copy in "client1", "client2") {
@@ -121,6 +131,42 @@ try {
             if (Test-Path $shots) { Get-ChildItem $shots -Filter *.png | ForEach-Object { Copy-Item $_.FullName (Join-Path $out "$copy-$($_.Name)") } }
         }
         Say ("RESULT " + $(if ($pass) { "PASS" } else { "FAIL" }))
+    }
+    elseif ($Test) {
+        # other tests: wait for <TEST>DONE on both sides, print their <TEST>CHECK lines
+        $tag = $Test.ToUpper()
+        $deadline = (Get-Date).AddSeconds(200 + $CarDrive)
+        while ((Get-Date) -lt $deadline) {
+            $d1 = Select-String -Path (LogOf "client1") -Pattern "$($tag)DONE" -Quiet
+            $d2 = Select-String -Path (LogOf "client2") -Pattern "$($tag)DONE" -Quiet
+            if ($d1 -and $d2) { break }
+            Start-Sleep 2
+        }
+        foreach ($copy in "client1", "client2") {
+            foreach ($line in @(Select-String -Path (LogOf $copy) -Pattern "[A-Z]+CHECK\|")) {
+                Say "$copy $([regex]::Match($line.Line, '[A-Z]+CHECK\|.*').Value)"
+            }
+            $shots = Join-Path $Root "$copy\PenDriverPro\Saved\Screenshots\WindowsNoEditor"
+            if (Test-Path $shots) { Get-ChildItem $shots -Filter *.png | Where-Object { $_.LastWriteTime -gt $startedAt } | ForEach-Object { Copy-Item $_.FullName (Join-Path $out "$copy-$($_.Name)") } }
+        }
+        if ($Test -eq "car") {
+            # step 2 exit: player 2's copy of the car without jumps and where the host's is at the end, every get out /
+            # sit down cycle right on both sides, the passenger stays on the seat while riding
+            $pass = $true
+            $c2 = Select-String -Path (LogOf "client2") -Pattern "CARCHECK\|client\|" | Select-Object -Last 1
+            if ($c2) {
+                $jumps = [int][regex]::Match($c2.Line, "jumps=(\d+)").Groups[1].Value
+                $err = [double][regex]::Match($c2.Line, "posError=([0-9.-]+)").Groups[1].Value
+                $seat = [double][regex]::Match($c2.Line, "seatErr=([0-9.-]+)").Groups[1].Value
+                if ($jumps -gt 3 -or $err -lt 0 -or $err -ge 50 -or $seat -ge 200) { $pass = $false }
+                Say "player 2's car: jumps $jumps, end position error $err uu, passenger off the seat at most $seat uu"
+            } else { $pass = $false }
+            foreach ($copy in "client1", "client2") {
+                $sc = Select-String -Path (LogOf $copy) -Pattern "SEATCHECK\|" | Select-Object -Last 1
+                if (-not $sc -or $sc.Line -notmatch "out=10\|in=10\|bad=0") { $pass = $false }
+            }
+            Say ("RESULT " + $(if ($pass) { "PASS" } else { "FAIL" }))
+        }
     }
     else { Start-Sleep $Seconds }
     Say "host: $(LastStatus 'client1')"

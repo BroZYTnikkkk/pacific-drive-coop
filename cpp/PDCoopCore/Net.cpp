@@ -270,6 +270,12 @@ namespace PDCoop
                     // A peer counts as gone only after 10..30 s without acks (ENet default 5..30 s is too quick for
                     // a bad mobile link or a loading hitch on the other PC).
                     enet_peer_timeout(ev.peer, 64, 10000, 30000);
+                    // No unreliable throttling: ENet drops unreliable packets before sending when the RTT jumps,
+                    // which it always does with two games on one PC at 10-20 fps (exp322: player 2 got a third of
+                    // the car states). Our latest-only lane already copes with loss; the reliable lane is not
+                    // throttled anyway. Deceleration 0 keeps the throttle at its full default.
+                    enet_peer_throttle_configure(ev.peer, ENET_PEER_PACKET_THROTTLE_INTERVAL,
+                                                 ENET_PEER_PACKET_THROTTLE_ACCELERATION, 0);
                     m_peers[id] = ev.peer;
                     Event e;
                     e.kind = Event::Kind::Connect;

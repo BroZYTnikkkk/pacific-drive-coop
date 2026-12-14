@@ -66,8 +66,29 @@ mods must match its ABI.
    - Test `tests/step1/run_pair.ps1 -Test walk [-Profile <chaos>]` (`walktest.lua`): player 2 walks, then the
      host; each side checks the other's body moved and ends within 50 uu of where that player says it is (positions
      sent over `PDC`), screenshots of the other's body. PASS without chaos, on bad_wifi 3 of 3 and transatlantic.
-2. **The car.** Host drives, player 2 rides, gets in and out through the passenger door, smooth car on player 2's
+2. **The car.** In progress (2026-12-14): PASS on bad_wifi (3 min, exp328); transatlantic: player 2 hangs in "falling" after getting out (exp329/330, open). Host drives, player 2 rides, gets in and out through the passenger door, smooth car on player 2's
    side under lag. Exit: 3 min drive loop, 10 in/out cycles, no sinking, flying or stuck players.
+   - Car on player 2 (`carfollow.lua`): left to its own physics the replicated copy flew around (exp314: 10 000 uu/s
+     while the host's car stood). Now it is kinematic, its vehicle simulation off and the engine's replicated
+     movement ignored (`SetReplicateMovement(false)` on player 2's side); the host sends the car's state every frame
+     on the latest-only lane and player 2 draws it ~100-200 ms in the past between two states (Hermite with the
+     velocities), the delay following the arrival jitter; a jump of the target (wrong extrapolation during a loss
+     burst) fades over 150 ms instead of showing.
+   - Seats (`seats.lua`): the host decides. Player 2 asks ("seat" / "unseat"); the host attaches player 2's character
+     at the passenger point (the driver's `TempSocket_Seat` + 91.6 uu right), movement and collision off, the
+     server's move checks for it off; getting out puts it on its feet at a free spot outside the passenger door;
+     player 2 does the same to its own character. E on player 2: a press that used nothing gets out while riding
+     and sits down while looking at the passenger seat; E on the passenger door while looking at the seat sits down.
+     Open: the owner's "the door must be open" rule waits for door sync (step 3).
+   - Fixes found on the way: the main loop must stay on the game thread (LoopAsync + ExecuteInGameThread corrupted
+     the Lua state: exp313 host crash in FindAllOf); the channel is polled every frame (the latest-only lane keeps
+     one value per key between polls); ENet's unreliable throttle is off.
+   - Test `tests/step1/run_pair.ps1 -Test car -CarDrive 180 -Profile <chaos> -Map /Game/Maps/Wilderness/Forest/Wilderness_Forest_01`
+     (`cartest.lua`): the host drives 4 s forward / 4 s back (the car controller's `ThrottleInput` directly, its
+     keyboard axis blocked meanwhile), player 2 rides; then 10 get out / sit down cycles through E. PASS: no jump
+     of player 2's car (velocity change over 1000 uu/s in a frame), end position within 50 uu, passenger on the seat,
+     10/10 cycles on both sides. Results: see the step 2 commit.
+   - Not yet: the car's look and parts on player 2 (colour, equipment) differ from the host's: items, step 3 / 5.
 3. **The zone.** Host's generated content replicated (proven by worldrep), doors and props as events, items picked
    up and dropped once. Exit: world coverage, door and pickup tests under chaos.
 4. **Health.** Damage per player (never "one HP for two"), down / revive / team death, mines and hazards.

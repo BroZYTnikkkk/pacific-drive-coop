@@ -49,6 +49,10 @@ return function(ctx)
         end
     end
 
+    -- every frame (main.lua): the latest-only lane keeps one value per key between polls, so polling every 250 ms
+    -- gave player 2 four car states a second (exp319)
+    function S.poll() channelTick() end
+
     local lastMgrChar = nil
     local function watchManager()
         local cm = FindFirstOf("BP_MainCharacterManager_C")

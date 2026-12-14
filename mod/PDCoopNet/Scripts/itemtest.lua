@@ -59,6 +59,7 @@ return function(ctx)
         for _, a in ipairs(FindAllOf("ItemWorldManifestation") or {}) do
             local ok, r = pcall(function()
                 return a.Role == 1 and not a.bHidden and a:GetClass():GetFName():ToString() ~= "BP_GameplayEventItem_World_C"
+                    and not items.isHazard(a)
             end)
             if ok and r then n = n + 1 end
         end

@@ -9,7 +9,7 @@
 //   PDC.now()                              -> milliseconds (monotonic, float)
 //   PDC.log(text)                          -> writes "[PDCoopCore] text" to the UE4SS log
 // Guard (Guard.cpp): stop single-player Blueprint functions at the source, find who spawns what
-//   PDC.block(functionPath [, mode="local"]) -> true | nil, err   mode "local": only on objects this machine made, "proxy": only on others' replicated actors, "all"
+//   PDC.block(functionPath [, mode="local"]) -> true | nil, err   mode "local": only on objects this machine made, "proxy": only on others' replicated actors, "remote": only on actors another player controls (host), "all"
 //   PDC.unblock(functionPath) -> bool;  PDC.clearBlocks();  PDC.blocks() -> { {path=, mode=, hits=, passed=} }
 //   PDC.traceSpawns(classNamePart)  log the Blueprint call stack when such an actor begins play ("" = stop all)
 //   PDC.traceCalls(part)   log calls of Blueprint functions whose "OwnerClass:Function" contains part ("" = stop all)

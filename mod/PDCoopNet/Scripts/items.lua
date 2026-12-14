@@ -85,12 +85,26 @@ return function(ctx)
         return ok and e or nil
     end
 
+    -- hazards (landmines, ...) are item actors too, without an item instance; they stay engine-replicated: player 2
+    -- needs its copy (owner's rule from v1: a mine explodes on player 2's own copy, its game computes the damage).
+    -- Taking a level-placed mine off replication removed it from player 2's world (exp424).
+    local hazardClass = nil
+    local function isHazard(a)
+        if not hazardClass or not valid(hazardClass) then
+            hazardClass = StaticFindObject("/Game/Gameplay/Hazards/BaseHazard/BP_Base_Hazard.BP_Base_Hazard_C")
+        end
+        local ok, r = pcall(function() return valid(hazardClass) and a:IsA(hazardClass) end)
+        return ok and r
+    end
+    I.isHazard = isHazard
+
     local function worldItems(withState)
         local out = {}
         for _, a in ipairs(FindAllOf("ItemWorldManifestation") or {}) do
             -- host: every item actor off engine replication, fixtures too (a resource spawner's lockbox: player 2's
             -- copy of the spawner makes its own, the engine copy would be a hollow double, exp381)
-            if role == "host" and valid(a) and a.bReplicates and not SKIP_CLASSES[a:GetClass():GetFName():ToString()] then
+            if role == "host" and valid(a) and a.bReplicates and not SKIP_CLASSES[a:GetClass():GetFName():ToString()]
+                and not isHazard(a) then
                 pcall(function() a:SetReplicates(false) end)
                 I.stats.unreplicated = (I.stats.unreplicated or 0) + 1
             end

@@ -33,12 +33,15 @@ namespace PDCoop::Guard
         // Blocks are kept by name (function FName + owning class name), not by UFunction pointer: Blueprint classes
         // load with their map, and the functions to block often run during that load (BeginPlay), before Lua could
         // look them up.
+        constexpr int k_remote = 100;
+
         struct Entry
         {
             std::string path;
             std::string mode;
             std::wstring class_name;
-            int only_role{-1};  // -1: every call; else only calls on objects whose actor has this role
+            int only_role{-1};  // -1: every call; else only calls on objects whose actor has this role (k_remote: whose
+                                // actor another player controls, on the host)
             std::atomic<uint64_t> hits{0};
             std::atomic<uint64_t> passed{0};
         };
@@ -88,6 +91,38 @@ namespace PDCoop::Guard
             if (!actor) return -1;
             auto* role = actor->GetValuePtrByPropertyNameInChain<uint8_t>(STR("Role"));
             return role ? *role : -1;
+        }
+
+        // the actor an object belongs to (itself, or its outer actor)
+        auto actor_of(UObject* object) -> UObject*
+        {
+            if (!object) return nullptr;
+            return object->IsA<AActor>() ? object : object->GetTypedOuter<AActor>();
+        }
+
+        // true when another player controls the actor: a pawn whose controller's player is a net connection, not a
+        // local player (on the host: player 2's character; RemoteRole does not tell, it is AutonomousProxy for the
+        // host's own character too on a listen server)
+        auto remote_controlled(UObject* actor) -> bool
+        {
+            if (!actor) return false;
+            auto** controller = actor->GetValuePtrByPropertyNameInChain<UObject*>(STR("Controller"));
+            if (!controller || !*controller) return false;
+            auto** player = (*controller)->GetValuePtrByPropertyNameInChain<UObject*>(STR("Player"));
+            if (!player || !*player) return false;
+            auto cls = (*player)->GetClassPrivate();
+            for (auto* c = cls; c; c = c->GetSuperClass())
+                if (c->GetName() == STR("NetConnection")) return true;
+            return false;
+        }
+
+        // for a block decision in mode "remote": the object's actor, or for objects outside any actor (the game's
+        // managers) the first actor up the Blueprint call stack (the character calling the manager)
+        auto deciding_remote(UObject* context, FFrame& stack) -> bool
+        {
+            UObject* actor = actor_of(context);
+            for (auto* f = stack.PreviousFrame(); !actor && f; f = f->PreviousFrame()) actor = actor_of(f->Object());
+            return remote_controlled(actor);
         }
 
         // Role for a block decision: the object's own actor; for objects outside any actor (the game's managers live
@@ -142,7 +177,9 @@ namespace PDCoop::Guard
                         for (auto* e : it->second)
                         {
                             if (e->class_name != owner) continue;
-                            if (e->only_role < 0 || deciding_role(context, stack) == e->only_role)
+                            bool hit = e->only_role == k_remote ? deciding_remote(context, stack)
+                                                                : e->only_role < 0 || deciding_role(context, stack) == e->only_role;
+                            if (hit)
                             {
                                 skip = true;
                                 if (++e->hits <= 5) note = widen(e->path);
@@ -229,7 +266,8 @@ namespace PDCoop::Guard
 
     auto block(const std::string& path, const std::string& mode) -> std::string
     {
-        if (mode != "all" && mode != "local" && mode != "proxy") return "mode must be \"all\", \"local\" or \"proxy\"";
+        if (mode != "all" && mode != "local" && mode != "proxy" && mode != "remote")
+            return "mode must be \"all\", \"local\", \"proxy\" or \"remote\"";
         // "/Game/Path/BP_Foo.BP_Foo_C:Function" or "BP_Foo_C:Function"
         auto colon = path.rfind(':');
         if (colon == std::string::npos || colon + 1 >= path.size()) return "expected <class>:<function>: " + path;
@@ -253,7 +291,7 @@ namespace PDCoop::Guard
             e->path = path;
             e->mode = mode;
             e->class_name = widen(class_name);
-            e->only_role = mode == "local" ? ROLE_Authority : mode == "proxy" ? ROLE_SimulatedProxy : -1;
+            e->only_role = mode == "local" ? ROLE_Authority : mode == "proxy" ? ROLE_SimulatedProxy : mode == "remote" ? k_remote : -1;
             rebuild_index();
         }
         Output::send(STR("[PDCoopCore] block {} ({})\n"), widen(path), widen(mode));

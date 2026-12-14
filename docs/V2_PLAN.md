@@ -151,6 +151,41 @@ mods must match its ABI.
    - Found: a character's death ends the run for both (host back to the garage, player 2 to the menu): exp363/369,
      the host moving player 2's character under lag. Step 4 must own deaths.
 4. **Health.** Damage per player (never "one HP for two"), down / revive / team death, mines and hazards.
+   Done (2026-12-14): falls, down / revive / team death and mines, each with a test, green under chaos. Other
+   hazards (electrical, acid, leeches) go through the same forwarding but have no test of their own yet.
+   - Where health lives: `BP_ResourceManager.PlayerHealth`, one per game process, so each machine has its own
+     player's. Every hit goes through `AC_PlayerHealthReceiverHelper` -> `CheckForLifesaver`, whose out parameter
+     `UpdatedDMG` a Lua hook can change (the hook runs after the function body).
+   - Falls (`blocklist.lua`): each machine's game runs `BP_MainCharacterManager.ApplyFallDamage` for every
+     character and sends the damage to its own player, so player 2's fall took the host's health (exp412: 100 -> 7.7).
+     Blocked at the source for the other player's character: on player 2 mode `proxy`, on the host the new mode
+     `remote` (the character's controller belongs to a net connection; on a listen server both characters have
+     role 3 / remote role 2, so roles cannot tell them apart, exp414). Entries now have a `side`.
+   - Health (`health.lua`, v1's downed rules): a hit that would kill leaves 1 HP and the player goes down (no
+     moving, no damage, 60 s); the partner holds E within 2 m for 5 s to revive (60 % with a first aid item, which is
+     used up, else 20 %); both down, 60 s down, or the host down alone -> team death: the game's own death on the
+     host; player 2 never dies in its own game (it would leave the session), it gets 20 %, loses items by the rule
+     the game used for the host's pockets (`RemoveRandomItems` arguments sent over), and its lost items go into the
+     host's tombstone. Damage reaching the other player's character on a machine is dropped there.
+   - Hazards are the host's: landmines are engine-replicated (taken out of `items.lua`'s unreplication: a level
+     mine vanished from player 2's world, exp424), but a client copy does not detonate (its `StartExplode` stops
+     before `OnExplode`, exp425). The host's mine hits player 2's character on the host
+     (`MSG_Damage_Physical_Explosive`, -20 next to it); the host drops that hit and sends it ("hp hit"), player 2's
+     game applies it with the same down rule; "hp boom" plays `DetonationFX` on player 2's copy. A hit both machines
+     computed for player 2 counts once (same size within 1.5 s). The type of each hit is the message's class
+     (`MSG_Damage_*`, read in the receiver's `MessageBind_*` hook, which runs after `CheckForLifesaver`).
+   - Kinds player 2's own game computes for its character are not forwarded: `Physical_Impact` (local physics and
+     the car copy: player 2 spawning next to the car took -60 on the host and -19.8 on its own machine,
+     exp437/440), `FallDamage` (blocked on the host anyway), `Radiation` (the volumes are local), `Water`.
+   - Test `run_pair.ps1 -Test health` (`healthtest.lua`): real falls (the host lifts a character): separate health
+     both ways, player 2 down, no damage while down, the host revives player 2, the host down and revived by player 2,
+     both down -> team death (the host's game dies, player 2 does not, 20 %). PASS: lan exp417/421,
+     bad_wifi exp422/423, transatlantic exp420. Health regenerates by itself: checks say "not lower".
+   - Test `run_pair.ps1 -Test mine` (`minetest.lua`): the game's debug landmine (`BP_HazardManager`
+     `DbgActEvt_SPAWN_LANDMINE`) brought next to one character and set off by the host; only that player loses
+     health, player 2 sees both explosions. PASS: lan exp436/441, bad_wifi exp437/438/442/445, transatlantic
+     exp443/444; the health test again after it (bad_wifi exp446).
+   - Not checked by a person: holding E to revive (read with `IsInputKeyDown`), the explosion on player 2's screen.
 5. **The rest of a run.** Trunk and inventory, pause, intro and cutscenes, garage <-> zone travel and re-host,
    player 2's progress saved on the host.
 6. **Steam.** Join by Steam invite through the Steam relay (no port, no VPN). Needs a second Steam account or the

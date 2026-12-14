@@ -3,7 +3,9 @@
 //    before every Blueprint function body (UE4SS ProcessLocalScriptFunction pre-hook) and skipped when listed.
 //    Mode "all" skips every call; mode "local" only calls on objects whose actor is ROLE_Authority, i.e. made by
 //    this machine itself (replicated copies from the host still run it); mode "proxy" only calls on objects whose
-//    actor is a ROLE_SimulatedProxy, i.e. someone else's replicated actor (e.g. the host's character on player 2).
+//    actor is a ROLE_SimulatedProxy, i.e. someone else's replicated actor (e.g. the host's character on player 2);
+//    mode "remote" only calls on objects whose actor another player controls (its controller's player is a net
+//    connection: player 2's character on the host).
 //    For an object outside any actor (the game's managers) the role is that of the first actor up the call stack.
 //  - tracer: logs the Blueprint call stack when an actor whose class name contains a pattern begins play, and
 //    every call of functions whose name contains a pattern (first 30 per function), to find who spawns what.

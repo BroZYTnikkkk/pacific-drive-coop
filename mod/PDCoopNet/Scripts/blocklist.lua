@@ -1,7 +1,8 @@
--- Player 2's single-player Blueprint functions that must not run: PDCoopCore skips them before their body runs.
--- Each entry: the UFunction path and the mode ("local": only on objects player 2's game made itself, i.e.
--- ROLE_Authority there; replicated copies from the host still run it; "proxy": only on the host's replicated
--- actors (role SimulatedProxy on player 2); "all": never).
+-- Single-player Blueprint functions that must not run: PDCoopCore skips them before their body runs.
+-- Each entry: the UFunction path, the side it is blocked on ("client" = player 2, the default; "host") and the mode
+-- ("local": only on objects that machine made itself, i.e. ROLE_Authority there; replicated copies from the host
+-- still run it; "proxy": only on the host's replicated actors (role SimulatedProxy on player 2); "remote": only on
+-- actors another player controls (player 2's character on the host); "all": never).
 -- Filled from traces (PDC.traceSpawns / traceCalls), each entry with the experiment that found it.
 local Util = require("util")
 local log = Util.log
@@ -23,14 +24,22 @@ local LIST = {
     -- exp349/350: road intersection spawners do the same (frames, road splines, street lights doubled)
     { path = "BP_Intersection_Base_Spawner_C:Spawn Prefab", mode = "all",
       why = "intersections come from the host (worldrep)" },
+    -- exp412-414: every character's landing runs the manager's ApplyFallDamage on each machine, and it hurts "the
+    -- player" of that machine: player 2's fall on the host took the host's health (100 -> 7.7), the host's fall
+    -- player 2's. Blocked when the calling character is not this machine's (the manager is no actor: the character
+    -- up the call stack decides). Blocking OnLanded was not enough (exp414: the event graph still called it).
+    { path = "/Game/Systems/Managers/BP_MainCharacterManager.BP_MainCharacterManager_C:ApplyFallDamage", mode = "proxy",
+      why = "the host's fall is the host's damage" },
+    { path = "/Game/Systems/Managers/BP_MainCharacterManager.BP_MainCharacterManager_C:ApplyFallDamage", side = "host",
+      mode = "remote", why = "player 2's fall is player 2's damage" },
 }
 
 local M = {}
 local applied = {}   -- path -> true once PDC.block accepted it (classes load with their map)
 
-function M.apply(worldName)
+function M.apply(role)
     for _, e in ipairs(LIST) do
-        if not applied[e.path] then
+        if (e.side or "client") == role and not applied[e.path] then
             local ok, err = PDC.block(e.path, e.mode)
             if ok then
                 applied[e.path] = true

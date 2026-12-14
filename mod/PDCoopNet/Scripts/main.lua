@@ -10,7 +10,7 @@
 --   traceSpawns = Car,Manager         (diagnostics: log who spawns actors of these classes)
 --   traceCalls = Spawn                (diagnostics: log calls of Blueprint functions with this in the name)
 --   block = on | off                  (client: apply the block list, default on)
---   test = walk | car                 (automated tests only: walktest.lua, cartest.lua)
+--   test = walk | car | door          (automated tests only: walktest.lua, cartest.lua, doortest.lua)
 --   carDrive = 40                     (test = car: seconds of driving)
 --   worldrep = on                     (host: replicate the generated world to player 2; off for comparisons)
 local UEHelpers = require("UEHelpers")
@@ -31,12 +31,14 @@ local Blocklist = require("blocklist")
 local Seats = require("seats")({ role = ROLE })
 local CarFollow = require("carfollow")({ role = ROLE, peers = function() return Session.peers() end })
 local WorldRep = require("worldrep")({ role = ROLE })
+local Doors = require("doors")({ role = ROLE, peers = function() return Session.peers() end })
 table.insert(Session.handlers, Seats.onMessage)
 table.insert(Session.handlers, CarFollow.onMessage)
-local TESTS = { walk = "walktest", car = "cartest" }
+table.insert(Session.handlers, Doors.onMessage)
+local TESTS = { walk = "walktest", car = "cartest", door = "doortest" }
 local WalkTest = nil
 if TESTS[CFG.test] then
-    WalkTest = require(TESTS[CFG.test])({ role = ROLE, seats = Seats, carFollow = CarFollow,
+    WalkTest = require(TESTS[CFG.test])({ role = ROLE, seats = Seats, carFollow = CarFollow, doors = Doors,
         drive = tonumber(CFG.carDrive) })
     table.insert(Session.handlers, WalkTest.onMessage)
 end
@@ -58,7 +60,7 @@ local function gameTick()
     tick = tick + 1
     local world = UEHelpers.GetWorld()
     local worldName = valid(world) and world:GetFName():ToString() or "nil"
-    if worldName ~= lastWorld then lastWorld = worldName; CarFollow.reset() end
+    if worldName ~= lastWorld then lastWorld = worldName; CarFollow.reset(); Doors.reset() end
     Session.tick(worldName, tick)
     if ROLE == "client" and CFG.block ~= "off" then Blocklist.apply(worldName) end
     if Session.inGame(worldName) then
@@ -66,6 +68,7 @@ local function gameTick()
         Bodies.update()
         CarFollow.tick()
         Seats.hookInput(worldName)
+        Doors.tick()
         if WalkTest then WalkTest.tick(Session.peers()) end
     end
     if tick % 8 == 0 then Session.status(worldName) end

@@ -104,6 +104,34 @@ mods must match its ABI.
    - Not yet: the car's look and parts on player 2 (colour, equipment) differ from the host's: items, step 3 / 5.
 3. **The zone.** Host's generated content replicated (proven by worldrep), doors and props as events, items picked
    up and dropped once. Exit: world coverage, door and pickup tests under chaos.
+   In progress (2026-12-14).
+   - World (`worldrep.lua`, C++ `World`): the core notes every runtime actor as it begins play (no scans); the host
+     replicates them after 1.5 s with v1's rules (not items, pawns, child actors, anything on the car), net update 2/s,
+     cull 1.5 km. Player 2's own site and intersection spawners are blocked ("Spawn Prefab", mode all: level actors
+     have role 0 there), so their content comes only from the host. Content attached under a prefab's runtime
+     "folder" component (CreationMethod 3, the engine cannot name it to the client) is re-attached on the host to
+     the nearest ancestor the client knows, keeping its world place (abandoned cars, barrels, decals were 150-300 uu
+     off before). Radiation cascades (`BP_VolCascade_*`) stay local: their Construct spawns volumes; hazards are
+     step 4.
+   - World test `tests/step3/world_diff.ps1`: snapshots of both worlds compared cell by cell (50 uu), plus a
+     screenshot from each side of the same abandoned car. Rural_Forest_Bridge_Elf_01 (exp354): host 3367 actors,
+     player 2 3199; left over on player 2: empty folder actors, radiation volumes, a few lockboxes / gas pump handles
+     its resource spawners made (items, below), random graffiti decals. Missing on player 2: beyond 1.5 km by design.
+   - Doors (`doors.lua`): every E on a door runs on the host; the host repeats it on player 2 ("door i"), player 2's
+     own E runs locally at once and goes to the host ("door use"). The door opens away from whoever pressed E: the
+     machine running another player's E sets the character manager's character to that player's for the call.
+     After every E, once the door stands still, the host sends its state (open state, door mesh transform, lock,
+     widest opening each way: rolled per door per game, 75 vs 90 in exp365); player 2 keeps each door in the host's
+     last state while it stands still and no E of its own waits for the host's answer; an unlock on the host runs
+     the game's own unlock on player 2 (hides the lock). Sliding doors (observation towers) open once.
+   - Door test `run_pair.ps1 -Test door` (`doortest.lua`): both players go to a hinged door, each on one side; the
+     host compares all door states with player 2's, then 10 E's alternating host / player 2; each must change the
+     host's door and leave player 2's in the host's state. Each player moves its own character there (the host
+     moving player 2's fought its moves under lag); `-God` keeps health full (a zone hazard near the test spot killed
+     the host in exp369/372). PASS: lan exp368, transatlantic exp370, bad_wifi exp376-378 (3/3). Player 2 asks
+     for all door states whenever a door it has not seen comes in (exp373: one door's state never came).
+   - Found: a character's death ends the run for both (host back to the garage, player 2 to the menu): exp363/369,
+     the host moving player 2's character under lag. Step 4 must own deaths.
 4. **Health.** Damage per player (never "one HP for two"), down / revive / team death, mines and hazards.
 5. **The rest of a run.** Trunk and inventory, pause, intro and cutscenes, garage <-> zone travel and re-host,
    player 2's progress saved on the host.

@@ -1,7 +1,7 @@
 # Step 1: host (client1) opens the garage as a listen server, player 2 (client2) joins. Optional chaos relays in front
 # of the host's UE port and our channel port. Leaves both games running with -Keep (for probing with dev/dev.ps1).
 #   powershell -File run_pair.ps1 -Name exp300 [-Profile lan|bad_wifi|...] [-Seconds 60] [-TraceSpawns "Car,Manager"]
-#                                 [-TraceCalls ""] [-Block on|off] [-Test walk] [-Keep]
+#                                 [-TraceCalls ""] [-Block on|off] [-Test walk|car|door] [-God] [-Keep]
 # -Test walk: the step 1 exit test (walktest.lua): PASS when both sides see the other move and the other's body ends
 # within 50 uu of where that player says it is; screenshots copied into the result folder.
 param(
@@ -16,6 +16,7 @@ param(
     [string]$HostTraceCalls = "",
     [int]$CarDrive = 40,
     [switch]$Keep,
+    [switch]$God,
     [string]$Root = "C:\PDCoop"
 )
 $ErrorActionPreference = "Stop"
@@ -63,6 +64,10 @@ foreach ($copy in "client1", "client2") {
     New-Item -ItemType Directory -Force $dev | Out-Null
     Copy-Item (Join-Path $repo "dev\PDCoopDev\Scripts\main.lua") $dev -Force
     Remove-Item (Join-Path $mods "PDCoopDev\cmd.txt"), (Join-Path $mods "PDCoopDev\out.txt") -ErrorAction SilentlyContinue
+    # -God: the dev mod keeps each player's health full (tests that are not about health: a zone hazard near the
+    # test spot killed a player and the death ended the run, exp369/372)
+    $devTxt = Join-Path $mods "PDCoopDev\dev.txt"
+    if ($God) { WriteNoBom $devTxt "god`n" } else { Remove-Item $devTxt -ErrorAction SilentlyContinue }
     $txt = @(Get-Content (Join-Path $mods "mods.txt") | Where-Object { $_ -notmatch "^\s*(PDCoopNet|PDCoopDev|PDCoopTransportTest)\s*:" })
     $k = [Array]::FindIndex([string[]]$txt, [Predicate[string]] { param($l) $l -match "^\s*Keybinds\s*:" })
     $txt = @($txt[0..($k - 1)]) + "PDCoopNet : 1" + "PDCoopDev : 1" + @($txt[$k..($txt.Count - 1)])
@@ -164,6 +169,15 @@ try {
             foreach ($copy in "client1", "client2") {
                 $sc = Select-String -Path (LogOf $copy) -Pattern "SEATCHECK\|" | Select-Object -Last 1
                 if (-not $sc -or $sc.Line -notmatch "out=10\|in=10\|bad=0") { $pass = $false }
+            }
+            Say ("RESULT " + $(if ($pass) { "PASS" } else { "FAIL" }))
+        }
+        else {
+            # tests that judge themselves: a CHECK line from both sides, each with bad=0
+            $pass = $true
+            foreach ($copy in "client1", "client2") {
+                $cl = Select-String -Path (LogOf $copy) -Pattern "$($tag)CHECK\|" | Select-Object -Last 1
+                if (-not $cl -or $cl.Line -notmatch "\|bad=0(\||$)") { $pass = $false }
             }
             Say ("RESULT " + $(if ($pass) { "PASS" } else { "FAIL" }))
         }

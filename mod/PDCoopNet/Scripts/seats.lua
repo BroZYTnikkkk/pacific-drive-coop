@@ -20,13 +20,23 @@ local KEEP_WORLD = 1
 
 return function(ctx)
     local role = ctx.role
-    local S = { seated = false }       -- seated: this machine's view of player 2 (one passenger for now)
+    -- seated: this machine's view of player 2 (one passenger for now); events/lastKind/lastAt: the host's count of
+    -- seat / unseat it carried out (tests check each one a moment after it happened)
+    local S = { seated = false, events = 0, lastKind = nil, lastAt = 0 }
+    local function noteEvent(kind) S.events, S.lastKind, S.lastAt = S.events + 1, kind, PDC.now() end
 
     local function car() local c = FindFirstOf(CAR_CLASS); return valid(c) and c or nil end
 
+    -- my character = the local controller's pawn when it is a character (the manager's CharacterActor can point at
+    -- the other player's copy: exp330), else the manager's (the host while driving: its pawn is the car)
     local function myCharacter()
-        local cm = FindFirstOf("BP_MainCharacterManager_C")
         local ch = nil
+        pcall(function()
+            local p = Util.localController().Pawn
+            if valid(p) and p:IsA(StaticFindObject("/Game/Characters/Player/PDP_MainCharacter.PDP_MainCharacter_C")) then ch = p end
+        end)
+        if ch then return ch end
+        local cm = FindFirstOf("BP_MainCharacterManager_C")
         pcall(function() ch = cm.CharacterActor end)
         return valid(ch) and ch or nil
     end
@@ -92,6 +102,7 @@ return function(ctx)
         local ch, c = passengerCharacter(), car()
         if not (ch and c) then log("SEAT refused: character=%s car=%s", objName(ch), objName(c)); return end
         sit(ch, c)
+        noteEvent("in")
         PDC.send(0, "r", "seated")
     end
 
@@ -101,6 +112,7 @@ return function(ctx)
         standUp(ch, nil)
         local at = placeOutside(ch, c)
         log("UNSEAT %s at %s", objName(ch), Util.fmtLoc(ch))
+        noteEvent("out")
         PDC.send(0, "r", string.format("place %.1f %.1f %.1f", at.X, at.Y, at.Z))
     end
 
@@ -185,15 +197,6 @@ return function(ctx)
                 if ch then
                     standUp(ch, { X = tonumber(x), Y = tonumber(y), Z = tonumber(z) })
                     log("UNSEAT me at %s", Util.fmtLoc(ch))
-                    for _, ms in ipairs({ 100, 300, 700, 1500, 3000 }) do
-                        ExecuteInGameThreadWithDelay(ms, function()
-                            pcall(function()
-                                local cm = ch.CharacterMovement
-                                log("UNSEAT +%dms at %s mode=%s tick=%s vel=%.0f", ms, Util.fmtLoc(ch), tostring(cm.MovementMode),
-                                    tostring(cm:IsComponentTickEnabled()), cm.Velocity.Z)
-                            end)
-                        end)
-                    end
                 end
             end
         end

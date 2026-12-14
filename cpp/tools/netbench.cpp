@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <string>
 #include <thread>
+#include <vector>
 
 using namespace PDCoop;
 using clock_type = std::chrono::steady_clock;
@@ -52,11 +53,16 @@ int main(int argc, char** argv)
 
     auto start = clock_type::now();
     uint32_t peer = 0;
-    // wait for the other side
+    // wait for the other side; keep what came with the connect (under hell the host saw the connect together with
+    // the client's first 32 reliable messages and dropped them: a false "out of order")
+    std::vector<Event> early;
     while (peer == 0)
     {
         for (auto& e : net.poll(64))
+        {
             if (e.kind == Event::Kind::Connect) peer = e.peer;
+            else early.push_back(std::move(e));
+        }
         if (ms_since(start) > 300000)  // the game can take minutes to start
         {
             std::printf("{\"ok\":false,\"error\":\"no connection in 300 s\"}\n");
@@ -95,7 +101,13 @@ int main(int argc, char** argv)
             net.send(peer, Lane::Reliable, {}, "end " + std::to_string(n_reliable) + " " + std::to_string(n_latest));
         }
 
-        for (auto& e : net.poll(100000))
+        auto events = net.poll(100000);
+        if (!early.empty())
+        {
+            events.insert(events.begin(), std::make_move_iterator(early.begin()), std::make_move_iterator(early.end()));
+            early.clear();
+        }
+        for (auto& e : events)
         {
             if (e.kind == Event::Kind::Disconnect)
             {
@@ -116,7 +128,13 @@ int main(int argc, char** argv)
                 else if (e.data[0] == 'r')
                 {
                     long seq = std::atol(e.data.c_str() + 1);
-                    if (seq != got_r) ++r_out_of_order;
+                    if (seq != got_r)
+                    {
+                        // first few: a duplicate (seq < expected) or a gap (seq > expected)
+                        if (++r_out_of_order <= 5)
+                            std::fprintf(stderr, "[netbench] reliable out of order: got r%ld, expected r%ld (t=%ld ms)\n",
+                                         seq, got_r, static_cast<long>(t));
+                    }
                     got_r = seq + 1;
                 }
             }

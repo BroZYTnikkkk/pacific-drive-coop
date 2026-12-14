@@ -5,6 +5,7 @@ local Util = require("util")
 local log, valid, objName, fmtLoc, className = Util.log, Util.valid, Util.objName, Util.fmtLoc, Util.className
 
 local CHARACTER_CLASS = "PDP_MainCharacter_C"
+local CHARACTER_PATH = "/Game/Characters/Player/PDP_MainCharacter.PDP_MainCharacter_C"
 local MENU = "RB_MainMenu"
 
 return function(ctx)
@@ -62,6 +63,24 @@ return function(ctx)
             log("MGRCHAR %s -> %s", tostring(lastMgrChar), name)
             lastMgrChar = name
         end
+        -- player 2: native code hands the manager every character that comes in (then calls OnCharacterAvailable),
+        -- so under lag the host's copy can be the last one (exp330: E, seats, HUD all on the host's copy). Blocking
+        -- the copy's ReceiveBeginPlay is not enough; put my own pawn back and let the manager set up again.
+        if role ~= "client" or not valid(cm) then return end
+        local cur = cm.CharacterActor
+        local curRole = -1
+        pcall(function() curRole = cur.Role end)
+        if valid(cur) and curRole == 2 then return end
+        local pc = Util.localController()
+        local mine = nil
+        pcall(function() mine = pc.Pawn end)
+        if not valid(mine) or not mine:IsA(StaticFindObject(CHARACTER_PATH)) then return end
+        local mineRole = -1
+        pcall(function() mineRole = mine.Role end)
+        if mineRole ~= 2 then return end
+        log("MGRCHAR fixing: manager had %s (role %d), giving it my %s", objName(cur), curRole, objName(mine))
+        cm.CharacterActor = mine
+        pcall(function() cm:OnCharacterAvailable() end)
     end
 
     function S.tick(worldName, tick)

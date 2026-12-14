@@ -17,6 +17,7 @@ return function(ctx)
     local role = ctx.role
     local DRIVE = ctx.drive or 40      -- seconds of driving: 4 s forward, 4 s back, ... (session.txt carDrive)
     local cyc = { outOk = 0, inOk = 0, bad = 0 }
+    local hostChecked, hostOuts, hostIns = nil, 0, 0   -- host: seat events already checked (nil: cycles not begun)
     local checkOut, checkIn, aimAtSeat
     local T = {}
     local t0 = nil
@@ -278,12 +279,22 @@ return function(ctx)
             local k = math.floor((t - c0) / 4)
             local u = (t - c0) - k * 4
             if role == "client" and u >= 0 then once("out" .. k, function() ctx.seats.onPress(true, false) end) end
-            if u >= 1.4 and u < 2.0 then once("chkout" .. k, function() checkOut(k) end) end
+            if role == "client" and u >= 1.4 and u < 2.0 then once("chkout" .. k, function() checkOut(k) end) end
             if role == "client" and u >= 2.0 then once("aim" .. k, aimAtSeat) end
             if role == "client" and u >= 2.4 then once("in" .. k, function() ctx.seats.onPress(true, false) end) end
-            if u >= 3.4 then once("chkin" .. k, function() checkIn(k) end) end
+            if role == "client" and u >= 3.4 then once("chkin" .. k, function() checkIn(k) end) end
         end
-        if t >= c0 + CYCLES * 4 + 1 then
+        -- the host checks each seat / unseat it carried out 1 s after it (player 2's clock runs apart from the
+        -- host's, by up to a second under bad_wifi: exp333 checked before player 2 had asked)
+        local se = ctx.seats
+        if role == "host" and t >= c0 - 1 and hostChecked == nil then hostChecked = se.events end
+        if role == "host" and hostChecked and t >= c0 - 1 and t < c0 + CYCLES * 4 + 3 and se.events > hostChecked
+            and PDC.now() - se.lastAt >= 1000 then
+            hostChecked = se.events
+            if se.lastKind == "out" then checkOut(hostOuts); hostOuts = hostOuts + 1
+            else checkIn(hostIns); hostIns = hostIns + 1 end
+        end
+        if t >= c0 + CYCLES * 4 + (role == "host" and 3 or 1) then
             once("check", function()
                 sampling = false
                 local err = -1

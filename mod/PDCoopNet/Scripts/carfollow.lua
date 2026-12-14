@@ -26,12 +26,14 @@ return function(ctx)
     local smooth = {}              -- client: last target and the fading continuity offset
     local SMOOTH_TAU = 150         -- ms
 
-    -- cached: looking it up every frame costs (v1: object scans every 200 ms slowed the game)
+    -- cached: looking it up every frame costs (v1: object scans every 200 ms slowed the game); only while missing
     local cached, cachedAt = nil, 0
     local function car()
         if cached and valid(cached) then return cached end
         local now = PDC.now()
-        if now - cachedAt < 1000 then return nil end
+        -- while there is none, look often: player 2's copy flies on its own physics until made kinematic (exp335:
+        -- 0.7 s of flight after it came in, found by the 1 s lookup)
+        if now - cachedAt < 100 then return nil end
         cachedAt = now
         local c = FindFirstOf(CAR_CLASS)
         cached = valid(c) and c or nil

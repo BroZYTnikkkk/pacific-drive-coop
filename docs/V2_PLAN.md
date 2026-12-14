@@ -66,7 +66,8 @@ mods must match its ABI.
    - Test `tests/step1/run_pair.ps1 -Test walk [-Profile <chaos>]` (`walktest.lua`): player 2 walks, then the
      host; each side checks the other's body moved and ends within 50 uu of where that player says it is (positions
      sent over `PDC`), screenshots of the other's body. PASS without chaos, on bad_wifi 3 of 3 and transatlantic.
-2. **The car.** In progress (2026-12-14): PASS on bad_wifi (3 min, exp328); transatlantic: player 2 hangs in "falling" after getting out (exp329/330, open). Host drives, player 2 rides, gets in and out through the passenger door, smooth car on player 2's
+2. **The car.** Done (2026-12-14): PASS on bad_wifi (exp336) and transatlantic (exp337), 3 min drive + 10 cycles
+   each; step 1's walk test still PASS on bad_wifi (exp334), netbench PASS on every profile (hell 10 of 10, exp341). Host drives, player 2 rides, gets in and out through the passenger door, smooth car on player 2's
    side under lag. Exit: 3 min drive loop, 10 in/out cycles, no sinking, flying or stuck players.
    - Car on player 2 (`carfollow.lua`): left to its own physics the replicated copy flew around (exp314: 10 000 uu/s
      while the host's car stood). Now it is kinematic, its vehicle simulation off and the engine's replicated
@@ -83,11 +84,23 @@ mods must match its ABI.
    - Fixes found on the way: the main loop must stay on the game thread (LoopAsync + ExecuteInGameThread corrupted
      the Lua state: exp313 host crash in FindAllOf); the channel is polled every frame (the latest-only lane keeps
      one value per key between polls); ENet's unreliable throttle is off.
+   - Player 2's `BP_MainCharacterManager.CharacterActor` could still end up on the host's copy: native code hands
+     the manager every character that comes in (then calls `OnCharacterAvailable`), so blocking the copy's
+     `ReceiveBeginPlay` (step 1) only covers one path; under transatlantic the copy came last (exp330: getting out
+     moved the host's copy, a simulated proxy, which then hung in "falling"). `session.lua` now gives the manager
+     player 2's own pawn back when that happens and calls `OnCharacterAvailable` again; `seats.lua` takes "my
+     character" from the local controller's pawn.
+   - Player 2's car copy is searched every 100 ms until found (it flies on its own physics until made kinematic:
+     exp335, 0.7 s of flight when the 1 s lookup found it late).
    - Test `tests/step1/run_pair.ps1 -Test car -CarDrive 180 -Profile <chaos> -Map /Game/Maps/Wilderness/Forest/Wilderness_Forest_01`
      (`cartest.lua`): the host drives 4 s forward / 4 s back (the car controller's `ThrottleInput` directly, its
      keyboard axis blocked meanwhile), player 2 rides; then 10 get out / sit down cycles through E. PASS: no jump
      of player 2's car (velocity change over 1000 uu/s in a frame), end position within 50 uu, passenger on the seat,
-     10/10 cycles on both sides. Results: see the step 2 commit.
+     10/10 cycles on both sides. The host checks each seat / unseat 1 s after it carried it out (the two sides'
+     test clocks run apart by up to a second under bad_wifi: exp333).
+   - netbench (step 0) kept only the connect event of the first poll and dropped the messages that came with it:
+     under hell the host saw the connect together with the client's first 32 reliable messages, a false
+     "out of order" in about 1 run of 5 (exp338-340). Fixed in `netbench.cpp`; the transport was right.
    - Not yet: the car's look and parts on player 2 (colour, equipment) differ from the host's: items, step 3 / 5.
 3. **The zone.** Host's generated content replicated (proven by worldrep), doors and props as events, items picked
    up and dropped once. Exit: world coverage, door and pickup tests under chaos.

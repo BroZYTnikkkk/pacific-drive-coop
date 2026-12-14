@@ -83,6 +83,11 @@ def run_profile(args, profile):
         "relay": parse_json(stats),
     }
     result["ok"] = bool(result["host"].get("ok") and result["client"].get("ok"))
+    # raw output too: netbench prints its first out-of-order reliable messages there
+    with open(os.path.join(args.out, profile + "-host.log"), "w", encoding="utf-8") as f:
+        f.write(host_out or "")
+    with open(os.path.join(args.out, profile + "-client.log"), "w", encoding="utf-8") as f:
+        f.write((client.stdout or "") + (client.stderr or ""))
     for side in ("host", "client", "relay"):
         with open(os.path.join(args.out, "%s-%s.json" % (profile, side)), "w", encoding="utf-8") as f:
             json.dump(result[side], f, indent=1)

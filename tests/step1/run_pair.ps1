@@ -95,6 +95,31 @@ WriteNoBom (Join-Path (Bin "client1") "ue4ss\Mods\PDCoopNet\session.txt") "role 
 WriteNoBom (Join-Path (Bin "client2") "ue4ss\Mods\PDCoopNet\session.txt") "role = client`naddress = 127.0.0.1:$clientUe`nchanHost = 127.0.0.1`nchanPort = $clientChan`ntraceSpawns = $TraceSpawns`ntraceCalls = $TraceCalls`nblock = $Block`ntest = $Test`ncarDrive = $CarDrive`n"
 Say "name=$Name profile='$Profile' ue=$clientUe chan=$clientChan traceSpawns='$TraceSpawns' traceCalls='$TraceCalls' block=$Block"
 
+# Low graphics for the test copies (the owner's PC runs two games at once): every scalability group at Low,
+# render scale 50 %, 30 fps cap, no vsync. Written before each start: the game rewrites this file on exit.
+function SetLowGraphics($copy) {
+    $ini = Join-Path $Root "$copy\PenDriverPro\Saved\Config\WindowsNoEditor\GameUserSettings.ini"
+    if (-not (Test-Path $ini)) { return }
+    $want = [ordered]@{
+        "sg.ResolutionQuality" = "50.000000"; "sg.ViewDistanceQuality" = "0"; "sg.AntiAliasingQuality" = "0"
+        "sg.ShadowQuality" = "0"; "sg.PostProcessQuality" = "0"; "sg.TextureQuality" = "0"; "sg.EffectsQuality" = "0"
+        "sg.FoliageQuality" = "0"; "sg.ShadingQuality" = "0"; "FrameRateLimit" = "30.000000"; "bUseVSync" = "False"
+    }
+    $lines = [System.Collections.Generic.List[string]](Get-Content $ini)
+    foreach ($k in $want.Keys) {
+        $i = -1
+        for ($j = 0; $j -lt $lines.Count; $j++) { if ($lines[$j] -match "^$([regex]::Escape($k))=") { $i = $j; break } }
+        if ($i -ge 0) { $lines[$i] = "$k=$($want[$k])" }
+        else {
+            $sec = -1
+            for ($j = 0; $j -lt $lines.Count; $j++) { if ($lines[$j] -match '^\[ScalabilityGroups\]' -and $k -like "sg.*") { $sec = $j } elseif ($lines[$j] -match '^\[/Script/PenDriverPro.DrivingGameUserSettings\]' -and $k -notlike "sg.*") { $sec = $j } }
+            if ($sec -ge 0) { $lines.Insert($sec + 1, "$k=$($want[$k])") }
+        }
+    }
+    WriteNoBom $ini (($lines -join "`r`n") + "`r`n")
+}
+SetLowGraphics "client1"; SetLowGraphics "client2"
+
 $gameArgs = @("-NotInstalled", "-windowed", "-ResX=960", "-ResY=540", "-log", "-dx11")
 $exe1 = Join-Path (Bin "client1") "PenDriverPro-Win64-Shipping.exe"
 $exe2 = Join-Path (Bin "client2") "PenDriverPro-Win64-Shipping.exe"

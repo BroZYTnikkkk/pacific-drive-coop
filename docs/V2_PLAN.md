@@ -104,7 +104,7 @@ mods must match its ABI.
    - Not yet: the car's look and parts on player 2 (colour, equipment) differ from the host's: items, step 3 / 5.
 3. **The zone.** Host's generated content replicated (proven by worldrep), doors and props as events, items picked
    up and dropped once. Exit: world coverage, door and pickup tests under chaos.
-   In progress (2026-12-14).
+   Done (2026-12-14): world, doors and items, each with its own test, green under chaos. Doors re-checked after items (bad_wifi exp411).
    - World (`worldrep.lua`, C++ `World`): the core notes every runtime actor as it begins play (no scans); the host
      replicates them after 1.5 s with v1's rules (not items, pawns, child actors, anything on the car), net update 2/s,
      cull 1.5 km. Player 2's own site and intersection spawners are blocked ("Spawn Prefab", mode all: level actors
@@ -130,6 +130,24 @@ mods must match its ABI.
      moving player 2's fought its moves under lag); `-God` keeps health full (a zone hazard near the test spot killed
      the host in exp369/372). PASS: lan exp368, transatlantic exp370, bad_wifi exp376-378 (3/3). Player 2 asks
      for all door states whenever a door it has not seen comes in (exp373: one door's state never came).
+   - Items (`items.lua`, `itemstate.lua` from v1): the engine replicates item actors by itself, but player 2's copy
+     is hollow (no item instance; touching it from Lua crashed player 2, exp379). The host takes every item actor off
+     engine replication (fixtures too: a resource spawner's lockbox, player 2's own spawner makes its copy) and sends
+     its world items itself, 4x/s, as a diff (add with archetype, transform and fuel / battery / durability / health;
+     move over 20 uu; delete). Player 2 spawns local mirrors. A mirror leaving player 2's world right after its own
+     "Pickup Actor" call (hooked; the item parameter does not come through, the call's time does) or next to it is a
+     pickup: "take" to the host, which removes its item or, if it is gone already (the host picked it first), denies,
+     and player 2 removes its copy from its inventory again: each item is picked up once. Player 2's mirrors are
+     checked before each host update too, so a host delete cannot hide a pickup made just before it (exp394). A new
+     item of player 2's own next to it is a drop: spawned on the host, comes back as a mirror; its other own world
+     items are removed (single-player loot). The game's own event items (`BP_GameplayEventItem_World_C`) stay
+     engine-replicated.
+   - Item test `run_pair.ps1 -Test item` (`itemtest.lua`): the host drops 6 resources 6 m ahead; player 2 must
+     mirror each (by the host's id) with no hollow copies; player 2 picks one, the host picks one, both race for one
+     (host denies), player 2 drops one; both worlds checked after each. PASS: lan exp407, bad_wifi exp395/408/409,
+     transatlantic exp399/410.
+   - Tests run at low graphics (`run_pair.ps1` sets it before each start): two games at Epic ran the owner's PC out
+     of memory (exp397-403 hung).
    - Found: a character's death ends the run for both (host back to the garage, player 2 to the menu): exp363/369,
      the host moving player 2's character under lag. Step 4 must own deaths.
 4. **Health.** Damage per player (never "one HP for two"), down / revive / team death, mines and hazards.

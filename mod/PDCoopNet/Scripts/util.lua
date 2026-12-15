@@ -46,4 +46,22 @@ function M.readSettings(path, defaults)
     return cfg
 end
 
+-- a note in the HUD's own warning lists (transient widgets; the host has two, exp462: every one gets it); text nil
+-- closes it. Returns the number of lists and whether every call went through.
+function M.note(id, text)
+    local n, okAll = 0, true
+    for _, wl in ipairs(FindAllOf("UMG_Feedback_WarningList_C") or {}) do
+        if M.valid(wl) and wl:GetFullName():find("Transient", 1, true) then
+            n = n + 1
+            local ok = pcall(function()
+                wl:SetVisibility(4)
+                wl["Close Message"](wl, FName(id))
+                if text then wl["Add Message"](wl, FText(text), 1, FName(id), nil) end
+            end)
+            okAll = okAll and ok
+        end
+    end
+    return n, okAll
+end
+
 return M

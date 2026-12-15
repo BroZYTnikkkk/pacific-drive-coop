@@ -3,6 +3,8 @@
 #   powershell -File run_pair.ps1 -Name exp300 [-Profile lan|bad_wifi|...] [-Seconds 60] [-TraceSpawns "Car,Manager"]
 #                                 [-TraceCalls ""] [-Block on|off] [-Test walk|car|door] [-God] [-Keep]
 #                                 [-Transport direct|mock|steam] [-RemoteClient] [-SteamApp 480]
+# -Invite (mock): player 2 waits for an invite, the host invites it when its lobby opens. -LaunchInvite (mock): player 2
+# has no role in session.txt and is started as Steam starts a game for an accepted invite ("+connect_lobby <id>").
 # -RemoteClient: player 2 is another PC (tests/step6/laptop_client.ps1 there): only the host is started and judged
 # here. -SteamApp: the app id the host copy runs as (480 = Spacewar, for a second Steam account that does not own
 # the game), put back at the end.
@@ -22,6 +24,8 @@ param(
     [string]$HostTraceCalls = "",
     [string]$Transport = "direct",
     [switch]$RemoteClient,
+    [switch]$Invite,
+    [switch]$LaunchInvite,
     [string]$SteamApp = "",
     [int]$CarDrive = 40,
     [switch]$Keep,
@@ -120,6 +124,10 @@ $hostExtra, $clientExtra = "", ""
 if ($Transport -eq "mock") {
     $hostExtra = "transport = mock`nuePort = $uePort`nmock = slot=1 port=$hostMock dir=$mockDir`n"
     $clientExtra = "transport = mock`njoin = auto`nmock = slot=2 port=47002 host=$clientMockHost dir=$mockDir`n"
+    if ($Invite) {
+        $hostExtra += "autoInvite = 900000002`n"
+        $clientExtra = $clientExtra -replace "join = auto", "join = invite"
+    }
 }
 elseif ($Transport -eq "steam") {
     # real Steam on one PC: one account cannot talk to itself, so this only checks the host side (session, lobby)
@@ -127,7 +135,8 @@ elseif ($Transport -eq "steam") {
     $clientExtra = "transport = steam`njoin = auto`n"
 }
 WriteNoBom (Join-Path (Bin "client1") "ue4ss\Mods\PDCoopNet\session.txt") "role = host`nmap = $Map`nchanPort = $chanPort`ntest = $Test`ntraceCalls = $HostTraceCalls`ncarDrive = $CarDrive`n$hostExtra"
-WriteNoBom (Join-Path (Bin "client2") "ue4ss\Mods\PDCoopNet\session.txt") "role = client`naddress = 127.0.0.1:$clientUe`nchanHost = 127.0.0.1`nchanPort = $clientChan`ntraceSpawns = $TraceSpawns`ntraceCalls = $TraceCalls`nblock = $Block`ntest = $Test`ncarDrive = $CarDrive`n$clientExtra"
+$client2Role = if ($LaunchInvite) { "off" } else { "client" }
+WriteNoBom (Join-Path (Bin "client2") "ue4ss\Mods\PDCoopNet\session.txt") "role = $client2Role`naddress = 127.0.0.1:$clientUe`nchanHost = 127.0.0.1`nchanPort = $clientChan`ntraceSpawns = $TraceSpawns`ntraceCalls = $TraceCalls`nblock = $Block`ntest = $Test`ncarDrive = $CarDrive`n$clientExtra"
 Say "name=$Name profile='$Profile' transport=$Transport ue=$clientUe chan=$clientChan mockHost=$clientMockHost traceSpawns='$TraceSpawns' traceCalls='$TraceCalls' block=$Block"
 
 # Low graphics for the test copies (the owner's PC runs two games at once): every scalability group at Low,
@@ -177,7 +186,9 @@ try {
         Say "player 2: $((Select-String -Path (LogOf 'client1') -Pattern 'STEAM player .* connected' | Select-Object -Last 1).Line)"
     }
     else {
-        Start-Process $exe2 -ArgumentList ($gameArgs + "-WinX=960", "-WinY=40") -WorkingDirectory (Bin "client2") | Out-Null
+        # the mock host's lobby id: universe 1, type chat, lobby flag, account 900000001
+        $launch = if ($LaunchInvite) { @("+connect_lobby", "109775241817155841") } else { @() }
+        Start-Process $exe2 -ArgumentList ($gameArgs + "-WinX=960", "-WinY=40" + $launch) -WorkingDirectory (Bin "client2") | Out-Null
         Say "player 2 started"
         $s = WaitStatus "client2" "PDC2\|client\|$world\|" 300
         Say "player 2: $s"

@@ -47,13 +47,23 @@ namespace PDCoop::Steam
     auto start(const std::string& transport, const std::string& options) -> std::string;
     // host: make a friends-only lobby and forward to the game's own ports
     auto host(uint16_t ue_port, uint16_t chan_port) -> std::string;
-    // client: "auto" (the first friend hosting a co-op lobby), a lobby id or the host's Steam id
+    // client: "auto" (the first friend hosting a co-op lobby), "invite" (wait for one), a lobby id or the host's Steam
+    // id; again with another target: leaves the lobby it is in
     auto join(const std::string& target) -> std::string;
     auto tick() -> void;  // game thread, every frame
     auto stop() -> void;
     auto status() -> Status;
     // open Steam's invite dialog for the lobby (host); false when there is none
     auto invite() -> bool;
+    // host: invite one friend to the lobby (also how the mock's invites work)
+    auto invite_friend(uint64_t friend_id) -> bool;
+    auto overlay() -> bool;  // the Steam overlay is on in this game (its invite dialog can open)
+    // invites this player accepted (Steam: "accept" on an invite or "Join game" in the friends list) since the
+    // last call: (lobby, from)
+    auto take_invites() -> std::vector<std::pair<uint64_t, uint64_t>>;
+    auto name_of(uint64_t id) -> std::string;
+    // the lobby on the command line when Steam started the game for an accepted invite ("+connect_lobby <id>"), 0
+    auto launch_lobby() -> uint64_t;
     // the bridge's log lines since the last call (Lua writes them to the UE4SS log)
     auto take_log() -> std::vector<std::string>;
 } // namespace PDCoop::Steam

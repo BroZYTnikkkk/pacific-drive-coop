@@ -25,21 +25,63 @@ return function(ctx)
     -- Steam bridge (transport = steam | mock): the host's lobby, player 2 joins it; player 2's game then talks to the
     -- bridge's local ports (cfg.address / chanPort are set from them) instead of the host's address
     local bridge = { on = cfg.transport == "steam" or cfg.transport == "mock", ready = cfg.transport ~= "steam" and cfg.transport ~= "mock",
-                     lastState = nil, nextStatus = 0 }
+                     lastState = nil, nextStatus = 0, lobby = "0", invited = false, inviteKey = false }
+    local INVITE_NOTE = "PDCoopInvite"
     if bridge.on then
         local ok, err = PDC.steamStart(cfg.transport, cfg.mock or "")
         if ok and role == "host" then ok, err = PDC.steamHost(tonumber(cfg.uePort), tonumber(cfg.chanPort))
         elseif ok then ok, err = PDC.steamJoin(cfg.join) end
         log("STEAM bridge %s (%s, join %s): %s %s", cfg.transport, role, tostring(cfg.join), tostring(ok), tostring(err or ""))
     end
-    local function bridgeTick()
+    local function bridgeTick(worldName)
         if not bridge.on then return end
+        if worldName ~= bridge.world then bridge.world, bridge.worldAt = worldName, PDC.now() end
         PDC.steamTick()
         for _, line in ipairs(PDC.steamLog()) do log("%s", line) end
         local st = PDC.steamStatus()
         if st.state ~= bridge.lastState then
             log("STEAM state %s -> %s (me %s %s, lobby %s, host %s)", tostring(bridge.lastState), st.state, st.me, st.name, st.lobby, st.host)
             bridge.lastState = st.state
+        end
+        -- host: the lobby is open (note on screen; a test may invite a friend right away); F7 opens Steam's invites
+        if role == "host" and st.lobby ~= "0" and st.lobby ~= bridge.lobby and S.inGame(worldName) and PDC.now() - (bridge.worldAt or 0) > 5000 then
+            bridge.lobby = st.lobby
+            Util.note(INVITE_NOTE, "Co-op: friends can join you through Steam (F7: invite)")
+            if cfg.test ~= "" then
+                ExecuteInGameThreadWithDelay(1500, function() log("STEAM screenshot of the invite note"); Util.console("shot showui") end)
+            end
+            ExecuteInGameThreadWithDelay(8000, function() Util.note(INVITE_NOTE, nil) end)
+            if cfg.autoInvite ~= "" and not bridge.invited then
+                bridge.invited = true
+                log("STEAM inviting %s: %s", cfg.autoInvite, tostring(PDC.steamInviteFriend(cfg.autoInvite)))
+            end
+        end
+        if bridge.inviteKey then
+            bridge.inviteKey = false
+            if role ~= "host" then
+                Util.note(INVITE_NOTE, "Co-op: only the host invites")
+            elseif PDC.steamOverlay() then
+                log("STEAM invite dialog: %s", tostring(PDC.steamInvite()))
+            else
+                Util.note(INVITE_NOTE, "Co-op: the Steam overlay is off; invite from Steam's friends list (Invite to game)")
+            end
+            ExecuteInGameThreadWithDelay(8000, function() Util.note(INVITE_NOTE, nil) end)
+        end
+        -- invites this player accepted (Steam "Accept" or "Join game", the game already running)
+        for _, inv in ipairs(PDC.steamInvites()) do
+            local who = inv.name ~= "" and inv.name or inv.from
+            if role == "host" then
+                log("STEAM invite from %s while hosting: not joined", who)
+                Util.note(INVITE_NOTE, string.format("Co-op: %s invited you, but you are hosting. Restart the game and accept the invite to join.", who))
+            elseif bridge.ready then
+                log("STEAM invite from %s while in a game: not joined", who)
+                Util.note(INVITE_NOTE, string.format("Co-op: %s invited you; you are already in a game. Restart the game and accept the invite to join.", who))
+            else
+                log("STEAM invite from %s accepted: joining lobby %s", who, inv.lobby)
+                PDC.steamJoin(inv.lobby)
+                Util.note(INVITE_NOTE, string.format("Co-op: joining %s's game", who))
+            end
+            ExecuteInGameThreadWithDelay(10000, function() Util.note(INVITE_NOTE, nil) end)
         end
         if role == "client" and not bridge.ready and st.state == "joined" and st.localUe > 0 then
             cfg.address = string.format("127.0.0.1:%d", st.localUe)
@@ -56,6 +98,10 @@ return function(ctx)
         end
     end
     S.bridge = bridge
+    if bridge.on then
+        -- the key callback is not the game thread: the tick does the work
+        pcall(RegisterKeyBind, Key.F7, function() bridge.inviteKey = true end)
+    end
 
     function S.peers() return chanPeers end
 
@@ -136,7 +182,7 @@ return function(ctx)
     end
 
     function S.tick(worldName, tick)
-        bridgeTick()
+        bridgeTick(worldName)
         if worldName ~= lastWorld then onWorldChanged(worldName) end
         pcall(watchManager)
         if worldName == MENU then

@@ -46,24 +46,8 @@ return function(ctx)
         return r
     end
     local function say(text)
-        -- the HUD's own warning lists (transient widgets, not Blueprint templates; the host's note did not show on
-        -- the one found first, exp462: every one gets it)
-        local n, okAll, names = 0, true, {}
-        for _, wl in ipairs(FindAllOf("UMG_Feedback_WarningList_C") or {}) do
-            if valid(wl) and wl:GetFullName():find("Transient", 1, true) then
-                n = n + 1
-                local vis = "?"
-                pcall(function() vis = tostring(wl:IsVisible()) end)
-                names[#names + 1] = wl:GetFName():ToString() .. "/" .. vis
-                local ok = pcall(function()
-                    wl:SetVisibility(4)
-                    wl["Close Message"](wl, FName(NOTE))
-                    if text then wl["Add Message"](wl, FText(text), 1, FName(NOTE), nil) end
-                end)
-                okAll = okAll and ok
-            end
-        end
-        log("PAUSE note %s: ok=%s on %d list(s) %s", tostring(text), tostring(okAll), n, table.concat(names, ","))
+        local n, okAll = Util.note(NOTE, text)
+        log("PAUSE note %s: ok=%s on %d list(s)", tostring(text), tostring(okAll), n)
     end
     local function worldSettings()
         local ws = nil

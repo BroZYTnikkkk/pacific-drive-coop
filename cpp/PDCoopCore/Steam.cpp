@@ -77,7 +77,66 @@ namespace PDCoop::Steam
             virtual auto friends() -> std::vector<uint64_t> = 0;
             virtual auto friend_lobby(uint64_t& lobby, uint64_t& owner) -> bool = 0;  // a friend hosting co-op
             virtual auto invite(uint64_t lobby) -> bool = 0;
+            virtual auto invite_friend(uint64_t lobby, uint64_t friend_id) -> bool = 0;
+            virtual auto overlay() -> bool = 0;
+            // invites accepted by this player since the last call (lobby, from); game thread
+            virtual auto take_invites(std::vector<std::pair<uint64_t, uint64_t>>& out) -> void = 0;
         };
+
+        // Steam's callback object (steam_api_common.h CCallbackBase): the game pumps SteamAPI_RunCallbacks, so a
+        // registered object of this exact layout (MSVC, same virtual order) gets "invite accepted" (333) and
+        // "join game from the friends list" (337) on the game thread.
+        class CallbackBase
+        {
+          public:
+            virtual void Run(void* param) = 0;
+            virtual void Run(void* param, bool io_failure, uint64_t call) = 0;
+            virtual int GetCallbackSizeBytes() = 0;
+            uint8_t m_flags{0};
+            int m_id{0};
+        };
+        std::mutex g_invite_mutex;
+        std::vector<std::pair<uint64_t, uint64_t>> g_invites;
+        class LobbyJoinRequested final : public CallbackBase
+        {
+          public:
+            void Run(void* param) override
+            {
+                struct P
+                {
+                    uint64_t lobby;
+                    uint64_t from;
+                };
+                auto* p = static_cast<P*>(param);
+                std::lock_guard lock(g_invite_mutex);
+                g_invites.emplace_back(p->lobby, p->from);
+            }
+            void Run(void* param, bool, uint64_t) override { Run(param); }
+            int GetCallbackSizeBytes() override { return 16; }
+        };
+        class PresenceJoinRequested final : public CallbackBase
+        {
+          public:
+            void Run(void* param) override
+            {
+                struct P
+                {
+                    uint64_t from;
+                    char connect[256];
+                };
+                auto* p = static_cast<P*>(param);
+                std::string c(p->connect, strnlen(p->connect, sizeof(p->connect)));
+                auto at = c.find("+connect_lobby ");
+                if (at == std::string::npos) return;
+                uint64_t lobby = std::strtoull(c.c_str() + at + 15, nullptr, 10);
+                std::lock_guard lock(g_invite_mutex);
+                g_invites.emplace_back(lobby, p->from);
+            }
+            void Run(void* param, bool, uint64_t) override { Run(param); }
+            int GetCallbackSizeBytes() override { return 8 + 256; }
+        };
+        LobbyJoinRequested g_cb_lobby_join;
+        PresenceJoinRequested g_cb_presence_join;
 
         // ------------------------------------------------------------------ real Steam (flat API, polled)
         class SteamLink final : public Link
@@ -110,6 +169,9 @@ namespace PDCoop::Steam
             using RichF = bool(__cdecl*)(void* self, const char* key, const char* value);
             using InviteF = void(__cdecl*)(void* self, uint64_t lobby);
             using CfgIntF = bool(__cdecl*)(void* self, int key, int32_t value);
+            using InviteUserF = bool(__cdecl*)(void* self, uint64_t lobby, uint64_t user);
+            using OverlayF = bool(__cdecl*)(void* self);
+            using RegisterCbF = void(__cdecl*)(void* callback, int id);
 
             HMODULE m_dll{nullptr};
             GetU GetHSteamUser{};
@@ -140,6 +202,9 @@ namespace PDCoop::Steam
             RichF rich{};
             InviteF invite_f{};
             CfgIntF cfg_int{};
+            InviteUserF invite_user{};
+            OverlayF overlay_enabled{};
+            RegisterCbF register_callback{};
 
             void *m_msgs{}, *m_mm{}, *m_friends{}, *m_user{}, *m_utils{}, *m_netutils{};
             uint64_t m_me{0};
@@ -204,7 +269,10 @@ namespace PDCoop::Steam
                           sym("SteamAPI_ISteamFriends_GetFriendPersonaName", friend_name) &&
                           sym("SteamAPI_ISteamFriends_SetRichPresence", rich) &&
                           sym("SteamAPI_ISteamFriends_ActivateGameOverlayInviteDialog", invite_f) &&
-                          sym("SteamAPI_ISteamNetworkingUtils_SetGlobalConfigValueInt32", cfg_int);
+                          sym("SteamAPI_ISteamNetworkingUtils_SetGlobalConfigValueInt32", cfg_int) &&
+                          sym("SteamAPI_ISteamMatchmaking_InviteUserToLobby", invite_user) &&
+                          sym("SteamAPI_ISteamUtils_IsOverlayEnabled", overlay_enabled) &&
+                          sym("SteamAPI_RegisterCallback", register_callback);
                 if (!ok) error = "the game's steam_api64.dll lacks a function the bridge needs";
             }
 
@@ -232,7 +300,10 @@ namespace PDCoop::Steam
                     cfg_int(m_netutils, 10, 512 * 1024);       // SendRateMin
                     cfg_int(m_netutils, 11, 8 * 1024 * 1024);  // SendRateMax
                 }
-                log("STEAM session: me " + std::to_string(m_me) + " (" + name_of(m_me) + "), app " + std::to_string(m_app));
+                register_callback(&g_cb_lobby_join, 333);
+                register_callback(&g_cb_presence_join, 337);
+                log("STEAM session: me " + std::to_string(m_me) + " (" + name_of(m_me) + "), app " + std::to_string(m_app) +
+                    ", overlay " + (overlay_enabled(m_utils) ? "on" : "off"));
                 return true;
             }
             auto me() -> uint64_t override { return m_me; }
@@ -359,6 +430,17 @@ namespace PDCoop::Steam
                 if (!lobby) return false;
                 invite_f(m_friends, lobby);
                 return true;
+            }
+            auto invite_friend(uint64_t lobby, uint64_t friend_id) -> bool override
+            {
+                return lobby && invite_user(m_mm, lobby, friend_id);
+            }
+            auto overlay() -> bool override { return m_utils && overlay_enabled(m_utils); }
+            auto take_invites(std::vector<std::pair<uint64_t, uint64_t>>& out) -> void override
+            {
+                std::lock_guard lock(g_invite_mutex);
+                out.insert(out.end(), g_invites.begin(), g_invites.end());
+                g_invites.clear();
             }
         };
 
@@ -564,6 +646,31 @@ namespace PDCoop::Steam
                 return found;
             }
             auto invite(uint64_t) -> bool override { return false; }
+            // an invite is a file the friend's copy picks up: invite_<to>_<lobby>_<from>.txt
+            auto invite_friend(uint64_t lobby, uint64_t friend_id) -> bool override
+            {
+                std::ofstream(m_dir / ("invite_" + std::to_string(friend_id) + "_" + std::to_string(lobby) + "_" + std::to_string(m_me) + ".txt")) << "invite\n";
+                return true;
+            }
+            auto overlay() -> bool override { return false; }
+            auto take_invites(std::vector<std::pair<uint64_t, uint64_t>>& out) -> void override
+            {
+                std::string prefix = "invite_" + std::to_string(m_me) + "_";
+                std::error_code ec;
+                std::vector<std::filesystem::path> done;
+                for (auto& f : std::filesystem::directory_iterator(m_dir, ec))
+                {
+                    auto name = f.path().filename().string();
+                    if (name.rfind(prefix, 0) != 0) continue;
+                    std::istringstream in(name.substr(prefix.size()));
+                    uint64_t lobby = 0, from = 0;
+                    char sep = 0;
+                    in >> lobby >> sep >> from;
+                    if (lobby) out.emplace_back(lobby, from);
+                    done.push_back(f.path());
+                }
+                for (auto& p : done) std::filesystem::remove(p, ec);
+            }
         };
 
         // ------------------------------------------------------------------ the bridge
@@ -605,6 +712,8 @@ namespace PDCoop::Steam
 
             std::atomic<bool> running{false};
             std::thread thread;
+            std::vector<std::pair<uint64_t, uint64_t>> invites;  // accepted, for Lua
+            double next_invite_check{0};
         };
         Bridge g;
 
@@ -871,9 +980,17 @@ namespace PDCoop::Steam
             g.local.chan = udp_socket(0, g.local_chan);
             if (g.local.ue == INVALID_SOCKET || g.local.chan == INVALID_SOCKET) return "cannot open local UDP sockets";
         }
+        if (g.lobby && (g.join_sent || g.host_id) && g.link->ready()) g.link->leave_lobby(g.lobby);
         g.is_host = false;
         g.join_target = target.empty() ? "auto" : target;
         g.join_started = now_ms();
+        {
+            std::lock_guard lock(g.mutex);
+            g.host_id = 0;
+        }
+        g.lobby = 0;
+        g.join_sent = false;
+        if (g.state == "joined" || g.state == "joining") g.state = "ready";
         return "";
     }
 
@@ -922,10 +1039,22 @@ namespace PDCoop::Steam
                 for (uint64_t id : allow) g.link->accept(id);
             }
         }
-        else if (!g.is_host && !g.join_target.empty() && !g.host_id)
+        if (now >= g.next_invite_check)
+        {
+            g.next_invite_check = now + 500;
+            std::vector<std::pair<uint64_t, uint64_t>> got;
+            g.link->take_invites(got);
+            for (auto& [lobby, from] : got)
+            {
+                log("STEAM invite accepted: lobby " + std::to_string(lobby) + " of " + std::to_string(from) + " (" + g.link->name_of(from) + ")");
+                g.invites.emplace_back(lobby, from);
+            }
+        }
+        if (!g.is_host && !g.join_target.empty() && !g.host_id)
         {
             const auto& t = g.join_target;
-            if (t != "auto" && !g.join_sent)
+            if (t == "invite") {}  // waits for an invite (Lua calls join with its lobby)
+            else if (t != "auto" && !g.join_sent)
             {
                 uint64_t id = std::stoull(t);
                 if (((id >> 52) & 0xF) == 8)  // a lobby id (account type chat); else the host's own id
@@ -1025,6 +1154,26 @@ namespace PDCoop::Steam
     }
 
     auto invite() -> bool { return g.link && g.link->invite(g.lobby); }
+    auto invite_friend(uint64_t friend_id) -> bool { return g.link && g.lobby && g.link->invite_friend(g.lobby, friend_id); }
+    auto overlay() -> bool { return g.link && g.state != "waiting" && g.link->overlay(); }
+    auto take_invites() -> std::vector<std::pair<uint64_t, uint64_t>>
+    {
+        auto out = std::move(g.invites);
+        g.invites.clear();
+        return out;
+    }
+    auto name_of(uint64_t id) -> std::string { return g.link && g.state != "waiting" ? g.link->name_of(id) : ""; }
+    auto launch_lobby() -> uint64_t
+    {
+        // Steam starts the game for an accepted invite with "+connect_lobby <id>" on the command line
+        std::wstring cmd = GetCommandLineW();
+        for (const wchar_t* key : {L"+connect_lobby ", L"-steamjoin "})
+        {
+            auto at = cmd.find(key);
+            if (at != std::wstring::npos) return std::wcstoull(cmd.c_str() + at + wcslen(key), nullptr, 10);
+        }
+        return 0;
+    }
 
     auto take_log() -> std::vector<std::string>
     {

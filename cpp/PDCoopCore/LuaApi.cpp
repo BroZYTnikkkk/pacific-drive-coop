@@ -24,6 +24,9 @@
 //                          received=, sentBytes=, receivedBytes=, dropped=, peers={ {id=, name=, sent=, received=, heardAgo=} } }
 //     (Steam ids as decimal strings)
 //   PDC.steamLog() -> { lines }
+//   PDC.steamInviteFriend(steamId) -> bool;  PDC.steamOverlay() -> bool
+//   PDC.steamInvites() -> { {lobby=, from=, name=} }   invites this player accepted (Steam ids as strings)
+//   PDC.steamLaunchLobby() -> lobby id string ("" when Steam did not start the game for an invite)
 // The functions never raise Lua errors (no longjmp across C++ frames): bad arguments give nil, err.
 #include "LuaApi.hpp"
 #include "World.hpp"
@@ -404,6 +407,40 @@ namespace PDCoop
             lua_setfield(L, -2, "peers");
             return 1;
         }
+        int l_steam_invite_friend(lua_State* L)
+        {
+            std::string id;
+            if (!arg_string(L, 1, id)) return fail(L, "PDC.steamInviteFriend(steamId)");
+            lua_pushboolean(L, Steam::invite_friend(std::strtoull(id.c_str(), nullptr, 10)) ? 1 : 0);
+            return 1;
+        }
+        int l_steam_overlay(lua_State* L)
+        {
+            lua_pushboolean(L, Steam::overlay() ? 1 : 0);
+            return 1;
+        }
+        int l_steam_invites(lua_State* L)
+        {
+            auto list = Steam::take_invites();
+            lua_createtable(L, static_cast<int>(list.size()), 0);
+            lua_Integer i = 0;
+            for (auto& [lobby, from] : list)
+            {
+                lua_createtable(L, 0, 3);
+                set_string(L, "lobby", std::to_string(lobby));
+                set_string(L, "from", std::to_string(from));
+                set_string(L, "name", Steam::name_of(from));
+                lua_rawseti(L, -2, ++i);
+            }
+            return 1;
+        }
+        int l_steam_launch_lobby(lua_State* L)
+        {
+            uint64_t lobby = Steam::launch_lobby();
+            std::string s = lobby ? std::to_string(lobby) : "";
+            lua_pushlstring(L, s.data(), s.size());
+            return 1;
+        }
         int l_steam_log(lua_State* L)
         {
             auto lines = Steam::take_log();
@@ -449,6 +486,10 @@ namespace PDCoop
                 {"steamInvite", l_steam_invite},
                 {"steamStatus", l_steam_status},
                 {"steamLog", l_steam_log},
+                {"steamInviteFriend", l_steam_invite_friend},
+                {"steamOverlay", l_steam_overlay},
+                {"steamInvites", l_steam_invites},
+                {"steamLaunchLobby", l_steam_launch_lobby},
                 {nullptr, nullptr},
         };
         lua_createtable(L, 0, 28);

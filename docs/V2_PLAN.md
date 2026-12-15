@@ -305,8 +305,16 @@ mods must match its ABI.
    - Two PCs: `tests/step6/laptop_client.ps1` in the game copy's root on the second PC (second Steam account, a
      friend of the host's), the host PC runs `run_pair.ps1 -Transport steam -RemoteClient -SteamApp 480 -Test walk`.
      Rehearsed on one PC with the mock (exp485 PASS).
-   - Open: the two-PC test; invites through the Steam overlay and "Join game" in the friends list (Steam starts the
-     game with `+connect_lobby <id>`), a way to choose host / join in the game instead of session.txt.
+   - Invites: the game pumps `SteamAPI_RunCallbacks`, so the bridge registers Steam callback objects (333 invite
+     accepted, 337 "Join game" from the friends list). Player 2 joins that lobby; a game Steam starts for an invite
+     (`+connect_lobby <id>` on the command line) becomes player 2 of it whatever session.txt says. Host: F7 opens
+     Steam's invite dialog (or a note when the overlay is off), a note on screen when the lobby is open; an invite
+     reaching a host or a player already in a game only shows a note (restart to join). Mock invites are files.
+     Tests: invite while running exp486 lan / exp488 bad_wifi PASS, launch by invite exp487 PASS, dialogue through
+     the bridge with an invite exp489 PASS. The note screenshot (exp489) caught the loading screen: the note is
+     shown too early (5 s after the map name changes, the map was still loading); to fix.
+   - Open: the two-PC test (real invites, overlay, Join game), the note timing, a way to choose host / join in the
+     game instead of session.txt.
 7. **Playtest with the friend**, then release.
 
 ## Carried over from v1 (knowledge, not code)

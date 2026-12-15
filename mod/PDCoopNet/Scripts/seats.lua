@@ -12,7 +12,7 @@ local UEHelpers = require("UEHelpers")
 local Util = require("util")
 local log, valid, objName = Util.log, Util.valid, Util.objName
 
-local CAR_CLASS = "BP_PlayerCarNew_C"
+local CAR_CLASS = "BaseNewCar"   -- every player car: BP_PlayerCarNew_C, the new game's intro car BP_PlayerCar_Intro_C
 local CHARACTER_CLASS = "PDP_MainCharacter_C"
 local PASSENGER_SIDE_OFFSET = 91.6
 local PASSENGER_EXITS = { { -48, 167 }, { -48, 250 }, { -150, 167 }, { 60, 220 }, { -250, 0 } }   -- forward, right
@@ -155,6 +155,7 @@ return function(ctx)
 
     local function onPress(press, interacted)
         if not press or interacted then return end
+        if S.pressBlocked and S.pressBlocked() then return end   -- E skips the opening (cutscene.lua)
         if S.seated then S.requestUnseat() elseif lookingAtSeat() then S.requestSeat() end
     end
     S.onPress = onPress                    -- tests call it as if E was pressed
@@ -199,6 +200,59 @@ return function(ctx)
                     log("UNSEAT me at %s", Util.fmtLoc(ch))
                 end
             end
+        end
+    end
+
+    -- host: a player 2 that arrives while the host drives (after a travel the game puts the host at the wheel) is
+    -- seated as passenger once its character has been there 3 s (v1's join rule: never left standing in the garage)
+    local arrival = { key = nil, at = 0, done = false }
+    -- host: the game seats the host's character on its own (the end of the new-game opening: Exit Car, then
+    -- CommandEnterCar; exp460) and takes player 2's character out of the car on the way: a player 2 who rode along
+    -- is seated as passenger again a second after the host's character entered the car (the game's own call, hooked)
+    local ENTER_CAR = "/Game/Characters/Player/PDP_MainCharacter.PDP_MainCharacter_C:CommandEnterCar"
+    local enterHooked = false
+    local function hostHookEnter()
+        if enterHooked or not valid(StaticFindObject(ENTER_CAR)) then return end
+        enterHooked = true
+        local ok, err = pcall(RegisterHook, ENTER_CAR, function(selfp)
+            local mine = false
+            pcall(function() mine = selfp:get():IsLocallyControlled() end)
+            if not mine or not S.seated then return end
+            ExecuteInGameThreadWithDelay(1000, function()
+                local ch = passengerCharacter()
+                local attached = false
+                pcall(function() attached = valid(ch:GetAttachParentActor()) end)
+                if ch and S.seated and not attached then
+                    log("SEAT the game took player 2 out of the car while seating the host: passenger seat again")
+                    hostSeat()
+                end
+            end)
+        end)
+        log("SEAT host enter-car hook: %s %s", tostring(ok), ok and "" or tostring(err))
+    end
+    function S.hostTick()
+        if role ~= "host" then return end
+        hostHookEnter()
+        local ch = passengerCharacter()
+        local key = ch and ch:GetFullName() or nil
+        if key ~= arrival.key then arrival.key, arrival.at, arrival.done = key, PDC.now(), false end
+        if not key or arrival.done or PDC.now() - arrival.at < 3000 then return end
+        arrival.done = true
+        local driving = false
+        -- (at the wheel the host's pawn stays its character, attached to the car: exp451)
+        pcall(function()
+            local p = Util.localController().Pawn
+            local carCls = StaticFindObject("/Script/PenDriverPro.BaseNewCar")
+            if p:IsA(carCls) then driving = true; return end
+            local parent = p:GetAttachParentActor()
+            driving = valid(parent) and parent:IsA(carCls)
+        end)
+        log("SEAT player 2 arrived (host at the wheel: %s)", tostring(driving))
+        local attached = false
+        pcall(function() attached = valid(ch:GetAttachParentActor()) end)
+        if driving and not attached then
+            log("SEAT player 2 arrived while the host drives: passenger seat")
+            hostSeat()
         end
     end
 

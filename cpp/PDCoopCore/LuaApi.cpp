@@ -19,6 +19,7 @@
 // The functions never raise Lua errors (no longjmp across C++ frames): bad arguments give nil, err.
 #include "LuaApi.hpp"
 #include "World.hpp"
+#include "Travel.hpp"
 #include "Guard.hpp"
 #include "Net.hpp"
 
@@ -288,6 +289,35 @@ namespace PDCoop
             lua_pushboolean(L, 1);
             return 1;
         }
+
+        // PDC.travelListen(on): host: every map load the game makes by itself gets "listen" (Travel.cpp); also
+        // installs the LoadMap hook that logs map loads (call it on player 2 with false)
+        int l_travel_listen(lua_State* L)
+        {
+            Travel::set_listen(lua_toboolean(L, 1) != 0);
+            return 0;
+        }
+
+        // PDC.travelLoads() -> { {map=, options=, pending=, listen=, at=}, ... }: map loads since the last call
+        int l_travel_loads(lua_State* L)
+        {
+            auto list = Travel::take_loads();
+            lua_createtable(L, static_cast<int>(list.size()), 0);
+            lua_Integer i = 0;
+            for (auto& e : list)
+            {
+                lua_createtable(L, 0, 5);
+                set_string(L, "map", e.map);
+                set_string(L, "options", e.options);
+                lua_pushboolean(L, e.pending ? 1 : 0);
+                lua_setfield(L, -2, "pending");
+                lua_pushboolean(L, e.added_listen ? 1 : 0);
+                lua_setfield(L, -2, "listen");
+                set_number(L, "at", e.at);
+                lua_rawseti(L, -2, ++i);
+            }
+            return 1;
+        }
     } // namespace
 
     auto register_lua_api(lua_State* L) -> void
@@ -311,6 +341,8 @@ namespace PDCoop
                 {"worldCollect", l_world_collect},
                 {"worldTake", l_world_take},
                 {"worldPending", l_world_pending},
+                {"travelListen", l_travel_listen},
+                {"travelLoads", l_travel_loads},
                 {nullptr, nullptr},
         };
         lua_createtable(L, 0, 20);

@@ -10,7 +10,7 @@
 --   traceSpawns = Car,Manager         (diagnostics: log who spawns actors of these classes)
 --   traceCalls = Spawn                (diagnostics: log calls of Blueprint functions with this in the name)
 --   block = on | off                  (client: apply the block list, default on)
---   test = walk | car | door | item | health   (automated tests only: walktest.lua, cartest.lua, doortest.lua, ...)
+--   test = walk | car | door | item | health | mine | travel | pause | trunk | invsave | intro   (automated tests only: walktest.lua, cartest.lua, doortest.lua, ...)
 --   carDrive = 40                     (test = car: seconds of driving)
 --   worldrep = on                     (host: replicate the generated world to player 2; off for comparisons)
 local UEHelpers = require("UEHelpers")
@@ -34,17 +34,27 @@ local WorldRep = require("worldrep")({ role = ROLE })
 local Doors = require("doors")({ role = ROLE, peers = function() return Session.peers() end })
 local Items = require("items")({ role = ROLE, peers = function() return Session.peers() end })
 local Health = require("health")({ role = ROLE, peers = function() return Session.peers() end })
+local Pause = require("pause")({ role = ROLE, peers = function() return Session.peers() end })
+local Trunk = require("trunk")({ role = ROLE, peers = function() return Session.peers() end, items = Items })
+local Cutscene = require("cutscene")({ role = ROLE, peers = function() return Session.peers() end })
+Seats.pressBlocked = Cutscene.skippable
+local InvSave = require("invsave")({ role = ROLE, peers = function() return Session.peers() end, trunk = Trunk })
 table.insert(Session.handlers, Seats.onMessage)
 table.insert(Session.handlers, CarFollow.onMessage)
 table.insert(Session.handlers, Doors.onMessage)
 table.insert(Session.handlers, Items.onMessage)
 table.insert(Session.handlers, Health.onMessage)
+table.insert(Session.handlers, Pause.onMessage)
+table.insert(Session.handlers, Trunk.onMessage)
+table.insert(Session.handlers, InvSave.onMessage)
+table.insert(Session.handlers, Cutscene.onMessage)
 local TESTS = { walk = "walktest", car = "cartest", door = "doortest", item = "itemtest", health = "healthtest",
-               mine = "minetest" }
+               mine = "minetest", travel = "traveltest", pause = "pausetest", trunk = "trunktest",
+               invsave = "invsavetest", intro = "introtest" }
 local WalkTest = nil
 if TESTS[CFG.test] then
-    WalkTest = require(TESTS[CFG.test])({ role = ROLE, seats = Seats, carFollow = CarFollow, doors = Doors, items = Items, health = Health,
-        drive = tonumber(CFG.carDrive) })
+    WalkTest = require(TESTS[CFG.test])({ role = ROLE, seats = Seats, carFollow = CarFollow, doors = Doors, items = Items, health = Health, pause = Pause, trunk = Trunk, invsave = InvSave, cutscene = Cutscene,
+        drive = tonumber(CFG.carDrive), map = CFG.map, peers = function() return Session.peers() end })
     table.insert(Session.handlers, WalkTest.onMessage)
 end
 
@@ -57,6 +67,7 @@ local function startCore()
     for pattern in CFG.traceSpawns:gmatch("[^,%s]+") do PDC.traceSpawns(pattern) end
     for pattern in CFG.traceCalls:gmatch("[^,%s]+") do PDC.traceCalls(pattern) end
     if CFG.worldrep ~= "off" then WorldRep.start() end
+    Session.start()
     return true
 end
 
@@ -66,18 +77,22 @@ local function gameTick()
     local world = UEHelpers.GetWorld()
     local worldName = valid(world) and world:GetFName():ToString() or "nil"
     if worldName ~= lastWorld then
-        lastWorld = worldName; CarFollow.reset(); Doors.reset(); Items.reset(); Health.mapChanged(worldName)
+        lastWorld = worldName; CarFollow.reset(); Doors.reset(); Items.reset(); Health.mapChanged(worldName); Pause.reset(); Trunk.reset()
     end
     Session.tick(worldName, tick)
     if CFG.block ~= "off" then Blocklist.apply(ROLE) end
     if Session.inGame(worldName) then
-        if ROLE == "host" then Session.spawnForRemotePlayers(); WorldRep.tick() end
+        if ROLE == "host" then Session.spawnForRemotePlayers(); WorldRep.tick(); Seats.hostTick() end
         Bodies.update()
         CarFollow.tick()
         Seats.hookInput(worldName)
+        Cutscene.hookInput(worldName)
         Doors.tick()
         Items.tick()
         Health.tick()
+        Pause.tick()
+        Trunk.tick()
+        InvSave.tick()
         if WalkTest then WalkTest.tick(Session.peers()) end
     end
     if tick % 8 == 0 then Session.status(worldName) end

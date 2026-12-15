@@ -43,6 +43,9 @@ local FIRST_AID = "/Game/Gameplay/Inventory/GenericItemProperties/IP_FirstAid.IP
 local CHARACTER_CLASS = "PDP_MainCharacter_C"
 local MINE_EXPLODE = "/Game/Gameplay/Hazards/Landmine/BP_Hazard_Landmine.BP_Hazard_Landmine_C:StartExplode"
 local DUPE_SECONDS, DUPE_DIFF = 1.5, 0.5
+-- a character that just appeared takes no damage: player 2 spawning next to the car copy took a physics impact of
+-- -17..-20 on its own machine (exp437/440); after a team death (20 %) that put it down on arrival (exp448)
+local SPAWN_GRACE = 5
 -- damage kinds player 2's own game computes for its character (local physics, the car copy, local radiation
 -- volumes; falls are blocked on the host): not forwarded. A character spawning next to the car takes an impact on
 -- both machines (-60 on the host, -19.8 on player 2: exp437/440). Every other kind is the host's (mines: Explosive).
@@ -70,6 +73,7 @@ return function(ctx)
     local ItemState = require("itemstate")({ log = log, valid = valid })
 
     local function now() return PDC.now() / 1000 end
+    local spawn = { key = nil, at = nil }   -- this machine's character and when it appeared (SPAWN_GRACE)
     local function send(text) PDC.send(0, "r", text) end
 
     -- host: the hit CheckForLifesaver dropped for player 2's character, with the damage message type that carried it
@@ -192,6 +196,18 @@ return function(ctx)
             return
         end
         if SAFE_WORLDS[world] then return end       -- the garage is the game's own (after a death it sets 20 HP by a hit)
+        local chNow = myCharacter()
+        local keyNow = chNow and chNow:GetFullName() or nil
+        if keyNow and keyNow ~= spawn.key then spawn.key, spawn.at = keyNow, now() end   -- (hit before the tick saw it)
+        if spawn.at and now() - spawn.at < SPAWN_GRACE then
+            local d0 = updated:get()
+            if type(d0) == "number" and d0 < 0 then
+                log("HEALTH hit %.1f %.1f s after this character appeared: dropped", d0, now() - spawn.at)
+                updated:set(0)
+                H.stats.spawnHits = (H.stats.spawnHits or 0) + 1
+            end
+            return
+        end
         if me.dying then
             -- player 2 must not die in its own game during the team death; the host dies by Adjust (not through here)
             if role == "client" then pcall(function() updated:set(0) end) end
@@ -316,6 +332,7 @@ return function(ctx)
         local g = playerHealth()
         if g then pcall(function() g:Adjust(Util.localController(), -10 * g.Maximum) end) end
     end
+    H.teamDeath = teamDeath   -- tests (traveltest.lua)
 
     local function revivePartner(pct)
         log("HEALTH revived the partner (%d%%)", math.floor(pct * 100 + 0.5))
@@ -558,6 +575,9 @@ return function(ctx)
     -- ------------------------------------------------------------ ticks
     local lastTick = nil
     function H.tick()
+        local ch = myCharacter()
+        local key = valid(ch) and ch:GetFullName() or nil
+        if key and key ~= spawn.key then spawn.key, spawn.at = key, now() end
         hook()
         hookMines()
         if pending and now() - pending.t > 0.3 then forwardPending("?") end

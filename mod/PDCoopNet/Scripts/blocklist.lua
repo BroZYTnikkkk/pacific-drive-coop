@@ -32,6 +32,16 @@ local LIST = {
       why = "the host's fall is the host's damage" },
     { path = "/Game/Systems/Managers/BP_MainCharacterManager.BP_MainCharacterManager_C:ApplyFallDamage", side = "host",
       mode = "remote", why = "player 2's fall is player 2's damage" },
+    -- exp449/450: after a travel the host arrives at the wheel; the character the host spawns for player 2 then
+    -- seats itself at the wheel too on possession (CommandEnterCar from its own event graph, 70 ms after Possess),
+    -- the attachment replicates and player 2 sat inside the host. Player 2 rides as passenger through seats.lua.
+    { path = "/Game/Characters/Player/PDP_MainCharacter.PDP_MainCharacter_C:CommandEnterCar", side = "host",
+      mode = "remote", why = "player 2's character never takes the driver's seat on the host" },
+    -- exp460: in the new-game intro player 2's own level script seats player 2's character at the wheel (on arrival
+    -- and again when the opening ends: the character then sat inside the host's on player 2's screen). Player 2
+    -- gets in and out only through seats.lua (the host seats it as passenger).
+    { path = "/Game/Characters/Player/PDP_MainCharacter.PDP_MainCharacter_C:CommandEnterCar", mode = "all",
+      why = "player 2's game never seats a character itself" },
 }
 
 local M = {}

@@ -420,5 +420,6 @@ return function(ctx)
     function I.worldItems(withState) return worldItems(withState) end
     function I.spawn(arch, x, y, z, state) return spawnItem(arch, x, y, z, 0, 0, 0, state) end
     function I.myLocation() return myLocation() end
+    I.archShort, I.archLoad = archShort, archLoad   -- (trunk.lua)
     return I
 end

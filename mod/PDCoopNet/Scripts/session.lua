@@ -1,5 +1,9 @@
 -- Session: the host opens its map as a UE listen server, player 2 connects to it; our own message channel
 -- (PDC, ENet) runs next to the UE connection. The host also gives every remote player a character next to its own.
+-- Map changes: the game travels by itself (route garage -> zone -> zone, team death -> garage). PDCoopCore makes each
+-- of those loads on the host a listen server (Travel.cpp); player 2's UE connection drops with the old map, our
+-- channel stays. The host says "sess travel" before the load and "sess at <world> <listening>" every 2 s in a game
+-- map; player 2, back in the menu, connects again as soon as the host listens.
 local UEHelpers = require("UEHelpers")
 local Util = require("util")
 local log, valid, objName, fmtLoc, className = Util.log, Util.valid, Util.objName, Util.fmtLoc, Util.className
@@ -15,6 +19,8 @@ return function(ctx)
     local chanOpen, chanPeers = false, {}
     local spawnedFor = {}
     local lastWorld = nil
+    local hostAt = { world = nil, listening = false, t = -1e9 }   -- client: the host's last "sess at"
+    S.stats = { travels = 0, rejoins = 0 }
 
     function S.peers() return chanPeers end
 
@@ -38,6 +44,17 @@ return function(ctx)
             elseif e.t == "disconnect" then
                 chanPeers[e.peer] = nil
                 log("CHAN peer %d left", e.peer)
+            elseif e.t == "msg" and e.data:sub(1, 5) == "sess " then
+                local kind, rest = e.data:match("^sess (%S+)%s*(.*)$")
+                if kind == "travel" and role == "client" then
+                    S.stats.travels = S.stats.travels + 1
+                    hostAt.listening = false
+                    log("TRAVEL the host is changing maps (%s)", rest)
+                elseif kind == "at" and role == "client" then
+                    local w, l = rest:match("^(%S+) (%d)$")
+                    hostAt.world, hostAt.listening, hostAt.t = w, l == "1", PDC.now()
+                end
+                for _, h in ipairs(S.handlers) do pcall(h, e) end   -- (tests time the travel)
             elseif e.t == "msg" and e.lane == "r" and e.data:sub(1, 6) == "hello " then
                 log("CHAN hello from peer %d (%s)", e.peer, e.data:sub(7))
                 if role == "host" then PDC.send(e.peer, "r", "hello host") end
@@ -92,6 +109,13 @@ return function(ctx)
             if role == "host" and not opened and menuTicks >= 32 then
                 opened = true
                 Util.console("open " .. cfg.map .. "?listen")
+            elseif role == "client" and menuTicks >= 12 and hostAt.listening and PDC.now() - hostAt.t < 5000
+                and tick - lastOpenTick >= 60 then
+                -- the host is in a game map and listening (after its travel): connect now, again every 15 s
+                lastOpenTick = tick
+                S.stats.rejoins = S.stats.rejoins + 1
+                log("TRAVEL host listens in %s: connecting", tostring(hostAt.world))
+                Util.console("open " .. cfg.address)
             elseif role == "client" and menuTicks >= 32 and tick - lastOpenTick >= 120 then
                 -- a pending connection gives up after a while: try again every 30 s while still in the menu
                 lastOpenTick = tick
@@ -104,7 +128,43 @@ return function(ctx)
             chanOpen = ok == true
             log("CHAN %s %s:%s -> %s %s", role == "host" and "listen" or "connect", cfg.chanHost, cfg.chanPort, tostring(ok), tostring(err or ""))
         end
+        if role == "host" and chanOpen and tick % 8 == 0 and S.inGame(worldName) then
+            local standalone = true
+            pcall(function() standalone = UEHelpers.GetKismetSystemLibrary():IsStandalone(UEHelpers.GetWorldContextObject()) end)
+            for peer in pairs(chanPeers) do PDC.send(peer, "r", string.format("sess at %s %d", worldName, standalone and 0 or 1)) end
+        end
+        for _, l in ipairs(PDC.travelLoads()) do
+            log("LOADMAP %s%s pending=%s listen=%s", l.map, l.options, tostring(l.pending), tostring(l.listen))
+        end
         channelTick()
+    end
+
+    -- Host, right before every map load (UE4SS LoadMap pre-hook; runs before PDCoopCore's, maybe twice per load):
+    -- remote players' characters go first (v1 exp14: tearing a map down with a second PDP_MainCharacter crashed the
+    -- host), player 2 hears that the host is leaving.
+    local function beforeLoadMap()
+        if role ~= "host" then return end
+        local n = 0
+        for _, pc in ipairs(FindAllOf("PlayerController") or {}) do
+            if valid(pc) and not pc:IsLocalController() then
+                local pawn = pc.Pawn
+                pcall(function() pc:UnPossess() end)
+                if valid(pawn) then pcall(function() pawn:K2_DestroyActor() end); n = n + 1 end
+            end
+        end
+        for peer in pairs(chanPeers) do PDC.send(peer, "r", "sess travel " .. tostring(lastWorld)) end
+        log("TRAVEL before map load: removed %d remote character(s), told %d peer(s)", n, (function() local c = 0; for _ in pairs(chanPeers) do c = c + 1 end; return c end)())
+    end
+
+    function S.start()
+        PDC.travelListen(role == "host")
+        local ok, err = pcall(function()
+            RegisterLoadMapPreHook(function()
+                local okB, errB = pcall(beforeLoadMap)
+                if not okB then log("TRAVEL beforeLoadMap error: %s", tostring(errB)) end
+            end)
+        end)
+        log("TRAVEL listen=%s, LoadMap pre-hook %s %s", tostring(role == "host"), tostring(ok), ok and "" or tostring(err))
     end
 
     local function hostCharacter()
@@ -127,8 +187,22 @@ return function(ctx)
                 local before = valid(cm) and cm.CharacterActor or nil
                 local l = hostChar:K2_GetActorLocation()
                 local r = hostChar:GetActorRightVector()
+                local f = hostChar:GetActorForwardVector()
+                -- 250 uu beside the host, on the side farthest from the car: right of the host was often the car
+                -- itself and the spawn then pushed player 2 up onto its roof (exp455)
+                local pos = { X = l.X + r.X * 250, Y = l.Y + r.Y * 250 }
+                local car = FindFirstOf("BP_PlayerCarNew_C")
+                if valid(car) then
+                    local c = car:K2_GetActorLocation()
+                    local best = -1
+                    for _, d in ipairs({ { r.X, r.Y }, { -r.X, -r.Y }, { -f.X, -f.Y }, { f.X, f.Y } }) do
+                        local x, y = l.X + d[1] * 250, l.Y + d[2] * 250
+                        local dist = (x - c.X) ^ 2 + (y - c.Y) ^ 2
+                        if dist > best then best, pos = dist, { X = x, Y = y } end
+                    end
+                end
                 local xf = { Rotation = { X = 0, Y = 0, Z = 0, W = 1 },
-                             Translation = { X = l.X + r.X * 250, Y = l.Y + r.Y * 250, Z = l.Z + 60 },
+                             Translation = { X = pos.X, Y = pos.Y, Z = l.Z + 60 },
                              Scale3D = { X = 1, Y = 1, Z = 1 } }
                 local gs = UEHelpers.GetGameplayStatics()
                 local actor = gs:BeginDeferredActorSpawnFromClass(UEHelpers.GetWorldContextObject(), hostChar:GetClass(), xf, 2, nil)

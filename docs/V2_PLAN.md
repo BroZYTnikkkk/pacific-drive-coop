@@ -188,6 +188,74 @@ mods must match its ABI.
    - Not checked by a person: holding E to revive (read with `IsInputKeyDown`), the explosion on player 2's screen.
 5. **The rest of a run.** Trunk and inventory, pause, intro and cutscenes, garage <-> zone travel and re-host,
    player 2's progress saved on the host.
+   Status 2026-12-15: every test below PASS on lan and bad_wifi. Open: the car's parts (each machine has its own
+   `Inventory_CarEquipped`: the host's had 44 slots, player 2's 81 with other values), story cutscenes after the
+   opening (not looked at yet), the checks by a person at the end of this list.
+   - Travel (C++ `Travel.cpp`, `session.lua`): the game changes maps natively (`UEngine::LoadMap` without "listen":
+     route, team death, v1 notes), so the host's world came up standalone and player 2 was left in the menu. Now a
+     LoadMap pre-hook on the host adds "listen" to every local map load except the main menu and loads it with
+     that URL itself (UE4SS callbacks get the URL by value, so the hook calls `UEngine::LoadMapInternal` again with
+     the changed URL, skips its own nested call and the original): one load, no v1 "servertravel ?listen" second
+     load. Player 2's UE connection drops with the old map (its game goes to the menu); our channel stays up. The
+     host says "sess travel" in a Lua LoadMap pre-hook (which also removes remote characters first: v1 exp14 crash)
+     and "sess at <world> <listening>" every 2 s; player 2 connects as soon as the host listens again.
+   - Spawn grace (`health.lua`): no damage for 5 s after a character appears. Player 2 spawning next to the car copy
+     took a physics impact of -17..-20 on its own machine (step 4 saw it); after a team death (20 %) that put it
+     down on arrival (exp448).
+   - Test `run_pair.ps1 -Test travel -CarDrive 300` (`traveltest.lua`): leg 1 the game's own travel (team death in
+     the zone -> RB_Garage), leg 2 `open <zone>` without listen (engine travel like the route's); after each the
+     host listens, player 2 is in the same map with its own character where the host sees it, screenshots.
+     exp448 (lan): leg 1 player 2 in the garage 30 s after the death started (1 uu off), leg 2 back in the zone.
+     exp449 PASS by the log, but the screenshots showed player 2's camera inside the host's body: after a travel
+     the host arrives at the wheel, and the character the host spawns for player 2 seats itself at the wheel too
+     (`PDP_MainCharacter.CommandEnterCar` from its own event graph 70 ms after Possess, traced in exp450); the
+     attachment replicated. Blocked on the host for characters another player controls (mode `remote`); a player 2
+     who arrives while the host is at the wheel is seated as passenger by the host 3 s later (v1's join rule). At the
+     wheel the host's pawn stays its character, attached to the car (not the car). The test now also checks the two
+     characters are apart and player 2 rides along when the host is at the wheel. exp451 (lan) PASS, both apart.
+     bad_wifi exp452 PASS (legs 29 s and 31 s, player 2 seated as passenger both times, screenshots looked at).
+   - Spawn spot (`session.lua`): the host spawned player 2's character 250 uu to its right; at the zone start that
+     was the car, and the spawn pushed player 2 onto the roof (exp455 screenshots). Now the side of the host
+     farthest from the car (right, left, behind, ahead).
+   - Pause (`pause.lua`, port of v1): either player's pause menu pauses the world on both machines; the world runs
+     again only when both menus are closed. The host owns the pause (the game's `BP_UIManager.PauseGame` with its
+     own reason for player 2's menu); player 2's game shows its menu, gets the paused state through
+     `WorldSettings.PauserPlayerState`, and a note "Co-op: your partner paused the game." (also on the host while
+     only player 2's menu holds the world). Remote controllers get a `PlayerInput` (v1's crash 0x178 on resume).
+     Test `-Test pause` (`pausetest.lua`, v1's 13 steps + 5 fast rounds, the controller's own Esc event and the
+     menu's own Resume button; player 2's world time stands still while paused; screenshots with the UI:
+     `shot showui`, HighResShot leaves menus out): lan exp453 PASS (23/23), bad_wifi exp455/457/462 PASS. The note is
+     on screen on both (player 2 exp462; the host has two warning lists and showed it only once both got it, exp468).
+   - Trunk (`trunk.lua`): one shared trunk, the host's is the truth. The host sends its slots (`trunk s`) when its
+     container changes (the containers' own item added / removed functions hooked: events); player 2's own changes
+     go to the host as count differences (`trunk d`), the host applies them, and if an item player 2 took was gone
+     already (the host took it first) answers `trunk deny` and player 2 drops its copy: each item exists once.
+     Slots keep their place (v1 synced counts only, plus a one-player lock as a stopgap). Test `-Test trunk`
+     (`trunktest.lua`: host puts, player 2 takes, player 2 puts, both take the last item at once): lan exp454 PASS,
+     bad_wifi exp467 PASS (exp463 failed in the test itself: invsave.lua had given player 2 its saved pockets back;
+     the test now clears them and counts from the start).
+   - Player 2's inventory saved on the host (`invsave.lua`, port of v1): player 2 has a random id
+     (`player_id.txt`), says hello when our channel comes up, the host answers with `save_<id>.txt` (or nothing),
+     player 2's pockets and hand are replaced by it once per launch of its game, then every change (same hooks,
+     at most every 2 s) is saved on the host. Test `-Test invsave` (fill, check the host's file, wipe, rejoin as a
+     fresh game, check slot for slot): lan exp456 PASS, bad_wifi exp464 PASS.
+   - Intro and cutscenes (`cutscene.lua`, port of v1): the intro map's level script skips the opening on Interact
+     while its `CanSkip` is set, but the controller consumes E first; the controller's own Interact event is hooked
+     and hands the press to the level, and the skip goes to the other player ("cut skip"). `CanSkip` is read from
+     the current world's level script (the host had a second instance of that class that never changed, exp459).
+     Test `-Test intro -CarDrive 300` (`introtest.lua`): the host quits to the menu (the game's `QuitToMenu`),
+     starts a new story game in slot 5 of the test copy (`UserNewGame`), the travel hook re-hosts the intro map,
+     player 2 follows (about 78 s from the quit), one car on player 2 (`BP_PlayerCar_Intro_C`), player 2 seated as
+     passenger (seats.lua now takes any `BaseNewCar`), player 2's E skips the opening on both. Findings: the end of
+     the opening (skip or not) runs the game's own exit car / `CommandEnterCar` on every machine: player 2's game
+     put its character at the wheel inside the host's (exp459 screenshots), and the host's took player 2's
+     character out of the car (exp460 trace). Now player 2's game never seats a character itself (block, client,
+     mode `all`; seats.lua seats by attaching), and when the game seats the host's character the host seats a
+     player 2 who rode along again 1 s later (hooked `CommandEnterCar`). exp461 (lan) PASS, screenshots: player 2
+     in the passenger seat with its own view, the title card on both. bad_wifi exp465 PASS; the travel test again
+     after these changes: exp466 PASS.
+   - Not checked by a person: the trunk in the game's own menu (the tests move items with the containers'
+     functions), the pause note text on screen, pressing E for real in the opening.
 6. **Steam.** Join by Steam invite through the Steam relay (no port, no VPN). Needs a second Steam account or the
    friend for the real test; loopback mode for automated tests.
 7. **Playtest with the friend**, then release.

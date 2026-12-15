@@ -22,6 +22,41 @@ return function(ctx)
     local hostAt = { world = nil, listening = false, t = -1e9 }   -- client: the host's last "sess at"
     S.stats = { travels = 0, rejoins = 0 }
 
+    -- Steam bridge (transport = steam | mock): the host's lobby, player 2 joins it; player 2's game then talks to the
+    -- bridge's local ports (cfg.address / chanPort are set from them) instead of the host's address
+    local bridge = { on = cfg.transport == "steam" or cfg.transport == "mock", ready = cfg.transport ~= "steam" and cfg.transport ~= "mock",
+                     lastState = nil, nextStatus = 0 }
+    if bridge.on then
+        local ok, err = PDC.steamStart(cfg.transport, cfg.mock or "")
+        if ok and role == "host" then ok, err = PDC.steamHost(tonumber(cfg.uePort), tonumber(cfg.chanPort))
+        elseif ok then ok, err = PDC.steamJoin(cfg.join) end
+        log("STEAM bridge %s (%s, join %s): %s %s", cfg.transport, role, tostring(cfg.join), tostring(ok), tostring(err or ""))
+    end
+    local function bridgeTick()
+        if not bridge.on then return end
+        PDC.steamTick()
+        for _, line in ipairs(PDC.steamLog()) do log("%s", line) end
+        local st = PDC.steamStatus()
+        if st.state ~= bridge.lastState then
+            log("STEAM state %s -> %s (me %s %s, lobby %s, host %s)", tostring(bridge.lastState), st.state, st.me, st.name, st.lobby, st.host)
+            bridge.lastState = st.state
+        end
+        if role == "client" and not bridge.ready and st.state == "joined" and st.localUe > 0 then
+            cfg.address = string.format("127.0.0.1:%d", st.localUe)
+            cfg.chanHost, cfg.chanPort = "127.0.0.1", string.format("%d", st.localChan)
+            bridge.ready = true
+            log("STEAM the game talks to the bridge: UE %s, channel %s", cfg.address, cfg.chanPort)
+        end
+        if PDC.now() >= bridge.nextStatus then
+            bridge.nextStatus = PDC.now() + 10000
+            local peers = {}
+            for _, p in ipairs(st.peers) do peers[#peers + 1] = string.format("%s(%s) %d/%d heard %.0f ms ago", p.id, p.name, p.sent, p.received, p.heardAgo) end
+            log("STEAMSTAT|%s|state=%s|sent=%d|received=%d|sentKB=%.0f|receivedKB=%.0f|dropped=%d|peers=%s", role, st.state,
+                st.sent, st.received, st.sentBytes / 1024, st.receivedBytes / 1024, st.dropped, table.concat(peers, ", "))
+        end
+    end
+    S.bridge = bridge
+
     function S.peers() return chanPeers end
 
     function S.inGame(worldName)
@@ -101,6 +136,7 @@ return function(ctx)
     end
 
     function S.tick(worldName, tick)
+        bridgeTick()
         if worldName ~= lastWorld then onWorldChanged(worldName) end
         pcall(watchManager)
         if worldName == MENU then
@@ -109,6 +145,8 @@ return function(ctx)
             if role == "host" and not opened and menuTicks >= 32 then
                 opened = true
                 Util.console("open " .. cfg.map .. "?listen")
+            elseif role == "client" and not bridge.ready then
+                -- waiting for the Steam bridge to find and join the host's lobby
             elseif role == "client" and menuTicks >= 12 and hostAt.listening and PDC.now() - hostAt.t < 5000
                 and tick - lastOpenTick >= 60 then
                 -- the host is in a game map and listening (after its travel): connect now, again every 15 s

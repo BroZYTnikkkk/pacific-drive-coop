@@ -284,6 +284,29 @@ mods must match its ABI.
      (voice on player 2's car or character, volume).
 6. **Steam.** Join by Steam invite through the Steam relay (no port, no VPN). Needs a second Steam account or the
    friend for the real test; loopback mode for automated tests.
+   Status 2026-12-15: the bridge works on one PC (mock) and its host side on real Steam; the two-PC test is next.
+   - The game has no Steam net driver (only IpNetDriver), so `Steam.cpp` in PDCoopCore is a UDP bridge inside the
+     game (owner's choice 2026-12-15: in the game, not a separate program): it carries the UE connection (Steam
+     channel 0) and our ENet channel (1) over Steam Networking Messages (Valve's relay), keep-alive on 2. The host
+     opens a friends-only lobby and sets rich presence `connect`; per remote player it has two local UDP sockets
+     toward its own game ports (the game sees 127.0.0.1 clients). Player 2 finds the first friend whose game is in a
+     lobby of the same app (`join = auto`; or a lobby / Steam id) and its game connects to the bridge's local
+     ports. It uses the game's own Steam session and `steam_api64.dll` (flat API, no SDK headers, no callbacks:
+     call results and session accepts are polled; the host accepts lobby members and friends every second).
+     Players show as playing Pacific Drive. The game runs without its Steam license too (SteamAPI_Init fails, the
+     menu comes up: checked on a test copy), so test copies on a second account run as app 480 (Spacewar).
+   - Settings: `transport = steam | mock`, `join = auto`, `uePort`, `mock = slot=.. port=.. host=.. dir=..`.
+   - Mock (one Steam account cannot talk to itself): ids 900000000 + slot, datagrams over localhost UDP, lobbies as
+     files, strangers' messages held until accepted. `run_pair.ps1 -Transport mock` puts the chaos relay between
+     the two bridges. Walk lan exp480 PASS, car bad_wifi exp481 PASS (10/10 seat cycles), travel bad_wifi exp482
+     PASS (re-host and reconnect through the bridge), walk bad_wifi exp484 PASS; nothing dropped by the bridge.
+   - Real Steam on this PC (exp483, host side only): the game's Steam session found, lobby created; it showed that
+     lobby ids have account type 8 (chat), fixed.
+   - Two PCs: `tests/step6/laptop_client.ps1` in the game copy's root on the second PC (second Steam account, a
+     friend of the host's), the host PC runs `run_pair.ps1 -Transport steam -RemoteClient -SteamApp 480 -Test walk`.
+     Rehearsed on one PC with the mock (exp485 PASS).
+   - Open: the two-PC test; invites through the Steam overlay and "Join game" in the friends list (Steam starts the
+     game with `+connect_lobby <id>`), a way to choose host / join in the game instead of session.txt.
 7. **Playtest with the friend**, then release.
 
 ## Carried over from v1 (knowledge, not code)

@@ -16,12 +16,21 @@
 // World (World.cpp): the actors this game spawns at runtime, as they begin play (host: what to replicate)
 //   PDC.worldCollect(on)  start / stop collecting (clears);  PDC.worldPending() -> count
 //   PDC.worldTake(minAgeMs [, max=500]) -> { {path=, cls=, at=} }  those at least minAgeMs old, oldest first, removed
+// Steam bridge (Steam.cpp): the UE connection and the channel over Steam (or the mock on one PC)
+//   PDC.steamStart(transport, options) -> true | nil, err   transport "steam" | "mock"
+//   PDC.steamHost(uePort, chanPort) / PDC.steamJoin(target)  -> true | nil, err   target "auto" | lobby id | Steam id
+//   PDC.steamTick()  every frame (game thread);  PDC.steamStop();  PDC.steamInvite() -> bool
+//   PDC.steamStatus() -> { transport=, state=, error=, me=, name=, app=, lobby=, host=, localUe=, localChan=, sent=,
+//                          received=, sentBytes=, receivedBytes=, dropped=, peers={ {id=, name=, sent=, received=, heardAgo=} } }
+//     (Steam ids as decimal strings)
+//   PDC.steamLog() -> { lines }
 // The functions never raise Lua errors (no longjmp across C++ frames): bad arguments give nil, err.
 #include "LuaApi.hpp"
 #include "World.hpp"
 #include "Travel.hpp"
 #include "Guard.hpp"
 #include "Net.hpp"
+#include "Steam.hpp"
 
 #include <DynamicOutput/DynamicOutput.hpp>
 #include <lua.hpp>
@@ -318,6 +327,95 @@ namespace PDCoop
             }
             return 1;
         }
+        int l_steam_start(lua_State* L)
+        {
+            std::string transport, options;
+            if (!arg_string(L, 1, transport)) return fail(L, "PDC.steamStart(transport, options)");
+            arg_string(L, 2, options);
+            auto err = Steam::start(transport, options);
+            if (!err.empty()) return fail(L, err);
+            lua_pushboolean(L, 1);
+            return 1;
+        }
+        int l_steam_host(lua_State* L)
+        {
+            lua_Integer ue = 0, chan = 0;
+            if (!arg_int(L, 1, 0, true, ue) || !arg_int(L, 2, 0, true, chan)) return fail(L, "PDC.steamHost(uePort, chanPort)");
+            auto err = Steam::host(static_cast<uint16_t>(ue), static_cast<uint16_t>(chan));
+            if (!err.empty()) return fail(L, err);
+            lua_pushboolean(L, 1);
+            return 1;
+        }
+        int l_steam_join(lua_State* L)
+        {
+            std::string target;
+            arg_string(L, 1, target);
+            auto err = Steam::join(target);
+            if (!err.empty()) return fail(L, err);
+            lua_pushboolean(L, 1);
+            return 1;
+        }
+        int l_steam_tick(lua_State*)
+        {
+            Steam::tick();
+            return 0;
+        }
+        int l_steam_stop(lua_State*)
+        {
+            Steam::stop();
+            return 0;
+        }
+        int l_steam_invite(lua_State* L)
+        {
+            lua_pushboolean(L, Steam::invite() ? 1 : 0);
+            return 1;
+        }
+        int l_steam_status(lua_State* L)
+        {
+            auto s = Steam::status();
+            lua_createtable(L, 0, 18);
+            set_string(L, "transport", s.transport);
+            set_string(L, "state", s.state);
+            set_string(L, "error", s.error);
+            set_string(L, "me", std::to_string(s.me));
+            set_string(L, "name", s.name);
+            set_number(L, "app", s.app);
+            set_string(L, "lobby", std::to_string(s.lobby));
+            set_string(L, "host", std::to_string(s.host));
+            set_number(L, "localUe", s.local_ue);
+            set_number(L, "localChan", s.local_chan);
+            set_number(L, "sent", static_cast<double>(s.sent));
+            set_number(L, "received", static_cast<double>(s.received));
+            set_number(L, "sentBytes", static_cast<double>(s.sent_bytes));
+            set_number(L, "receivedBytes", static_cast<double>(s.received_bytes));
+            set_number(L, "dropped", static_cast<double>(s.dropped));
+            lua_createtable(L, static_cast<int>(s.peers.size()), 0);
+            lua_Integer i = 0;
+            for (auto& p : s.peers)
+            {
+                lua_createtable(L, 0, 5);
+                set_string(L, "id", std::to_string(p.id));
+                set_string(L, "name", p.name);
+                set_number(L, "sent", static_cast<double>(p.sent));
+                set_number(L, "received", static_cast<double>(p.received));
+                set_number(L, "heardAgo", p.heard_ms_ago);
+                lua_rawseti(L, -2, ++i);
+            }
+            lua_setfield(L, -2, "peers");
+            return 1;
+        }
+        int l_steam_log(lua_State* L)
+        {
+            auto lines = Steam::take_log();
+            lua_createtable(L, static_cast<int>(lines.size()), 0);
+            lua_Integer i = 0;
+            for (auto& line : lines)
+            {
+                lua_pushlstring(L, line.data(), line.size());
+                lua_rawseti(L, -2, ++i);
+            }
+            return 1;
+        }
     } // namespace
 
     auto register_lua_api(lua_State* L) -> void
@@ -343,9 +441,17 @@ namespace PDCoop
                 {"worldPending", l_world_pending},
                 {"travelListen", l_travel_listen},
                 {"travelLoads", l_travel_loads},
+                {"steamStart", l_steam_start},
+                {"steamHost", l_steam_host},
+                {"steamJoin", l_steam_join},
+                {"steamTick", l_steam_tick},
+                {"steamStop", l_steam_stop},
+                {"steamInvite", l_steam_invite},
+                {"steamStatus", l_steam_status},
+                {"steamLog", l_steam_log},
                 {nullptr, nullptr},
         };
-        lua_createtable(L, 0, 20);
+        lua_createtable(L, 0, 28);
         for (const auto* f = functions; f->name; ++f)
         {
             lua_pushcfunction(L, f->func);

@@ -13,6 +13,11 @@
 --   test = walk | car | door | item | health | mine | travel | pause | trunk | invsave | intro | carparts | dialogue   (automated tests only: walktest.lua, cartest.lua, doortest.lua, ...)
 --   carDrive = 40                     (test = car: seconds of driving)
 --   worldrep = on                     (host: replicate the generated world to player 2; off for comparisons)
+--   transport = direct | steam | mock  (steam: through the Steam bridge, no IP or port: the host opens a friends-only
+--                                      lobby, player 2 joins it; mock: the same on one PC for tests)
+--   join = auto                       (client, steam / mock: auto = the first friend hosting, or a lobby / Steam id)
+--   uePort = 7777                     (host, steam / mock: the port its game listens on)
+--   mock = slot=1 port=47001 host=127.0.0.1:47001 dir=...   (transport = mock: options of the mock)
 local UEHelpers = require("UEHelpers")
 local Util = require("util")
 local log, valid = Util.log, Util.valid
@@ -20,6 +25,7 @@ local log, valid = Util.log, Util.valid
 local CFG = Util.readSettings("ue4ss/Mods/PDCoopNet/session.txt", {
     role = "off", map = "/Game/Maps/RunProto/RB_Garage", address = "127.0.0.1:7777",
     chanHost = "127.0.0.1", chanPort = "7778", traceSpawns = "", traceCalls = "", block = "on", test = "", carDrive = "40", worldrep = "on",
+    transport = "direct", join = "auto", uePort = "7777", mock = "",
 })
 local ROLE = CFG.role
 log("v2 starting, role=%s map=%s address=%s", ROLE, CFG.map, CFG.address)

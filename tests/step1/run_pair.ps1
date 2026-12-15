@@ -1,7 +1,13 @@
-# Step 1: host (client1) opens the garage as a listen server, player 2 (client2) joins. Optional chaos relays in front
+﻿# Step 1: host (client1) opens the garage as a listen server, player 2 (client2) joins. Optional chaos relays in front
 # of the host's UE port and our channel port. Leaves both games running with -Keep (for probing with dev/dev.ps1).
 #   powershell -File run_pair.ps1 -Name exp300 [-Profile lan|bad_wifi|...] [-Seconds 60] [-TraceSpawns "Car,Manager"]
 #                                 [-TraceCalls ""] [-Block on|off] [-Test walk|car|door] [-God] [-Keep]
+#                                 [-Transport direct|mock|steam] [-RemoteClient] [-SteamApp 480]
+# -RemoteClient: player 2 is another PC (tests/step6/laptop_client.ps1 there): only the host is started and judged
+# here. -SteamApp: the app id the host copy runs as (480 = Spacewar, for a second Steam account that does not own
+# the game), put back at the end.
+# -Transport mock: both copies go through the Steam bridge's mock (lobby as files, datagrams over localhost UDP);
+# the chaos relay then sits between the two bridges.
 # -Test walk: the step 1 exit test (walktest.lua): PASS when both sides see the other move and the other's body ends
 # within 50 uu of where that player says it is; screenshots copied into the result folder.
 param(
@@ -14,6 +20,9 @@ param(
     [string]$Map = "/Game/Maps/RunProto/RB_Garage",
     [string]$Test = "",
     [string]$HostTraceCalls = "",
+    [string]$Transport = "direct",
+    [switch]$RemoteClient,
+    [string]$SteamApp = "",
     [int]$CarDrive = 40,
     [switch]$Keep,
     [switch]$God,
@@ -79,7 +88,23 @@ foreach ($copy in "client1", "client2") {
 $uePort, $chanPort = 7777, 7778
 $relays = @()
 $clientUe, $clientChan = $uePort, $chanPort
-if ($Profile -ne "") {
+$hostMock, $clientMockHost = 47001, "127.0.0.1:47001"
+$mockDir = Join-Path $out "mocksteam"
+if ($Transport -eq "mock") {
+    if (Test-Path $mockDir) { Remove-Item -Recurse -Force $mockDir -Confirm:$false }
+    New-Item -ItemType Directory -Force $mockDir | Out-Null
+}
+if ($Profile -ne "" -and $Transport -eq "mock") {
+    $info = Join-Path $out "relay-mock.json"
+    Remove-Item $info -ErrorAction SilentlyContinue
+    $relays += Start-Process python -ArgumentList "-I", "`"$chaos`"", "relay", "--target", "127.0.0.1:$hostMock", "--profile", $Profile, "--info-file", "`"$info`"" -NoNewWindow -PassThru
+    $deadline = (Get-Date).AddSeconds(15)
+    while (-not (Test-Path $info) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
+    Start-Sleep -Milliseconds 300
+    $ri = Get-Content -Raw $info | ConvertFrom-Json
+    $clientMockHost = "127.0.0.1:$($ri.listen)"; $ueRpc = $ri.rpc
+}
+elseif ($Profile -ne "") {
     foreach ($pair in @(@("ue", $uePort), @("chan", $chanPort))) {
         $info = Join-Path $out "relay-$($pair[0]).json"
         Remove-Item $info -ErrorAction SilentlyContinue
@@ -91,9 +116,19 @@ if ($Profile -ne "") {
         if ($pair[0] -eq "ue") { $clientUe = $ri.listen; $ueRpc = $ri.rpc } else { $clientChan = $ri.listen; $chanRpc = $ri.rpc }
     }
 }
-WriteNoBom (Join-Path (Bin "client1") "ue4ss\Mods\PDCoopNet\session.txt") "role = host`nmap = $Map`nchanPort = $chanPort`ntest = $Test`ntraceCalls = $HostTraceCalls`ncarDrive = $CarDrive`n"
-WriteNoBom (Join-Path (Bin "client2") "ue4ss\Mods\PDCoopNet\session.txt") "role = client`naddress = 127.0.0.1:$clientUe`nchanHost = 127.0.0.1`nchanPort = $clientChan`ntraceSpawns = $TraceSpawns`ntraceCalls = $TraceCalls`nblock = $Block`ntest = $Test`ncarDrive = $CarDrive`n"
-Say "name=$Name profile='$Profile' ue=$clientUe chan=$clientChan traceSpawns='$TraceSpawns' traceCalls='$TraceCalls' block=$Block"
+$hostExtra, $clientExtra = "", ""
+if ($Transport -eq "mock") {
+    $hostExtra = "transport = mock`nuePort = $uePort`nmock = slot=1 port=$hostMock dir=$mockDir`n"
+    $clientExtra = "transport = mock`njoin = auto`nmock = slot=2 port=47002 host=$clientMockHost dir=$mockDir`n"
+}
+elseif ($Transport -eq "steam") {
+    # real Steam on one PC: one account cannot talk to itself, so this only checks the host side (session, lobby)
+    $hostExtra = "transport = steam`nuePort = $uePort`n"
+    $clientExtra = "transport = steam`njoin = auto`n"
+}
+WriteNoBom (Join-Path (Bin "client1") "ue4ss\Mods\PDCoopNet\session.txt") "role = host`nmap = $Map`nchanPort = $chanPort`ntest = $Test`ntraceCalls = $HostTraceCalls`ncarDrive = $CarDrive`n$hostExtra"
+WriteNoBom (Join-Path (Bin "client2") "ue4ss\Mods\PDCoopNet\session.txt") "role = client`naddress = 127.0.0.1:$clientUe`nchanHost = 127.0.0.1`nchanPort = $clientChan`ntraceSpawns = $TraceSpawns`ntraceCalls = $TraceCalls`nblock = $Block`ntest = $Test`ncarDrive = $CarDrive`n$clientExtra"
+Say "name=$Name profile='$Profile' transport=$Transport ue=$clientUe chan=$clientChan mockHost=$clientMockHost traceSpawns='$TraceSpawns' traceCalls='$TraceCalls' block=$Block"
 
 # Low graphics for the test copies (the owner's PC runs two games at once): every scalability group at Low,
 # render scale 50 %, 30 fps cap, no vsync. Written before each start: the game rewrites this file on exit.
@@ -119,6 +154,10 @@ function SetLowGraphics($copy) {
     WriteNoBom $ini (($lines -join "`r`n") + "`r`n")
 }
 SetLowGraphics "client1"; SetLowGraphics "client2"
+$appFile = Join-Path (Bin "client1") "steam_appid.txt"
+$appBefore = Get-Content $appFile -Raw
+if ($SteamApp) { WriteNoBom $appFile $SteamApp }
+$copies = if ($RemoteClient) { @("client1") } else { @("client1", "client2") }
 
 $gameArgs = @("-NotInstalled", "-windowed", "-ResX=960", "-ResY=540", "-log", "-dx11")
 $exe1 = Join-Path (Bin "client1") "PenDriverPro-Win64-Shipping.exe"
@@ -131,10 +170,18 @@ try {
     $s = WaitStatus "client1" "PDC2\|host\|$world\|server=true" 300
     Say "host: $s"
     if ($s -notmatch "server=true") { throw "host did not reach a listen $world" }
-    Start-Process $exe2 -ArgumentList ($gameArgs + "-WinX=960", "-WinY=40") -WorkingDirectory (Bin "client2") | Out-Null
-    Say "player 2 started"
-    $s = WaitStatus "client2" "PDC2\|client\|$world\|" 300
-    Say "player 2: $s"
+    if ($RemoteClient) {
+        Say "waiting for player 2 from the other PC (up to 15 min)"
+        $deadline = (Get-Date).AddMinutes(15)
+        while ((Get-Date) -lt $deadline -and -not (Select-String -Path (LogOf "client1") -Pattern "CHAN peer \d+ connected" -Quiet)) { Start-Sleep 3 }
+        Say "player 2: $((Select-String -Path (LogOf 'client1') -Pattern 'STEAM player .* connected' | Select-Object -Last 1).Line)"
+    }
+    else {
+        Start-Process $exe2 -ArgumentList ($gameArgs + "-WinX=960", "-WinY=40") -WorkingDirectory (Bin "client2") | Out-Null
+        Say "player 2 started"
+        $s = WaitStatus "client2" "PDC2\|client\|$world\|" 300
+        Say "player 2: $s"
+    }
     if ($Test -eq "walk") {
         foreach ($copy in "client1", "client2") {
             $shots = Join-Path $Root "$copy\PenDriverPro\Saved\Screenshots\WindowsNoEditor"
@@ -143,13 +190,13 @@ try {
         $deadline = (Get-Date).AddSeconds(180)
         while ((Get-Date) -lt $deadline) {
             $d1 = (Test-Path (LogOf "client1")) -and (Select-String -Path (LogOf "client1") -Pattern "WALKDONE" -Quiet)
-            $d2 = (Test-Path (LogOf "client2")) -and (Select-String -Path (LogOf "client2") -Pattern "WALKDONE" -Quiet)
+            $d2 = $RemoteClient -or ((Test-Path (LogOf "client2")) -and (Select-String -Path (LogOf "client2") -Pattern "WALKDONE" -Quiet))
             if ($d1 -and $d2) { break }
             Start-Sleep 2
         }
         Start-Sleep 3
         $pass = $true
-        foreach ($copy in "client1", "client2") {
+        foreach ($copy in $copies) {
             $line = Select-String -Path (LogOf $copy) -Pattern "WALKCHECK\|" | Select-Object -Last 1
             if (-not $line) { $pass = $false; Say "$copy WALKCHECK missing"; continue }
             $m = [regex]::Match($line.Line, "otherMoved=([0-9.-]+)\|posError=([0-9.-]+)")
@@ -168,11 +215,11 @@ try {
         $deadline = (Get-Date).AddSeconds(200 + $CarDrive)
         while ((Get-Date) -lt $deadline) {
             $d1 = Select-String -Path (LogOf "client1") -Pattern "$($tag)DONE" -Quiet
-            $d2 = Select-String -Path (LogOf "client2") -Pattern "$($tag)DONE" -Quiet
+            $d2 = $RemoteClient -or (Select-String -Path (LogOf "client2") -Pattern "$($tag)DONE" -Quiet)
             if ($d1 -and $d2) { break }
             Start-Sleep 2
         }
-        foreach ($copy in "client1", "client2") {
+        foreach ($copy in $copies) {
             foreach ($line in @(Select-String -Path (LogOf $copy) -Pattern "[A-Z]+CHECK\|")) {
                 Say "$copy $([regex]::Match($line.Line, '[A-Z]+CHECK\|.*').Value)"
             }
@@ -200,7 +247,7 @@ try {
         else {
             # tests that judge themselves: a CHECK line from both sides, each with bad=0
             $pass = $true
-            foreach ($copy in "client1", "client2") {
+            foreach ($copy in $copies) {
                 $cl = Select-String -Path (LogOf $copy) -Pattern "$($tag)CHECK\|" | Select-Object -Last 1
                 if (-not $cl -or $cl.Line -notmatch "\|bad=0(\||$)") { $pass = $false }
             }
@@ -217,5 +264,6 @@ finally {
         foreach ($r in $relays) { if (-not $r.HasExited) { Stop-Process -Id $r.Id -Confirm:$false } }
         Start-Sleep 2
     }
-    foreach ($copy in "client1", "client2") { if (Test-Path (LogOf $copy)) { Copy-Item (LogOf $copy) (Join-Path $out "$copy-UE4SS.log") -Force } }
+    if ($SteamApp) { WriteNoBom $appFile $appBefore }
+    foreach ($copy in $copies) { if (Test-Path (LogOf $copy)) { Copy-Item (LogOf $copy) (Join-Path $out "$copy-UE4SS.log") -Force } }
 }

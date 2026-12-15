@@ -10,7 +10,7 @@
 --   traceSpawns = Car,Manager         (diagnostics: log who spawns actors of these classes)
 --   traceCalls = Spawn                (diagnostics: log calls of Blueprint functions with this in the name)
 --   block = on | off                  (client: apply the block list, default on)
---   test = walk | car | door | item | health | mine | travel | pause | trunk | invsave | intro | carparts   (automated tests only: walktest.lua, cartest.lua, doortest.lua, ...)
+--   test = walk | car | door | item | health | mine | travel | pause | trunk | invsave | intro | carparts | dialogue   (automated tests only: walktest.lua, cartest.lua, doortest.lua, ...)
 --   carDrive = 40                     (test = car: seconds of driving)
 --   worldrep = on                     (host: replicate the generated world to player 2; off for comparisons)
 local UEHelpers = require("UEHelpers")
@@ -37,6 +37,7 @@ local Health = require("health")({ role = ROLE, peers = function() return Sessio
 local Pause = require("pause")({ role = ROLE, peers = function() return Session.peers() end })
 local Trunk = require("trunk")({ role = ROLE, peers = function() return Session.peers() end, items = Items })
 local CarParts = require("carparts")({ role = ROLE, peers = function() return Session.peers() end, trunk = Trunk, items = Items })
+local Dialogue = require("dialogue")({ role = ROLE, peers = function() return Session.peers() end })
 local Cutscene = require("cutscene")({ role = ROLE, peers = function() return Session.peers() end })
 Seats.pressBlocked = Cutscene.skippable
 local InvSave = require("invsave")({ role = ROLE, peers = function() return Session.peers() end, trunk = Trunk })
@@ -50,13 +51,14 @@ table.insert(Session.handlers, Trunk.onMessage)
 table.insert(Session.handlers, InvSave.onMessage)
 table.insert(Session.handlers, Cutscene.onMessage)
 table.insert(Session.handlers, CarParts.onMessage)
+table.insert(Session.handlers, Dialogue.onMessage)
 local TESTS = { walk = "walktest", car = "cartest", door = "doortest", item = "itemtest", health = "healthtest",
                mine = "minetest", travel = "traveltest", pause = "pausetest", trunk = "trunktest",
                invsave = "invsavetest", intro = "introtest",
-               carparts = "carpartstest" }
+               carparts = "carpartstest", dialogue = "dialoguetest" }
 local WalkTest = nil
 if TESTS[CFG.test] then
-    WalkTest = require(TESTS[CFG.test])({ role = ROLE, seats = Seats, carFollow = CarFollow, doors = Doors, items = Items, health = Health, pause = Pause, trunk = Trunk, invsave = InvSave, cutscene = Cutscene, carparts = CarParts,
+    WalkTest = require(TESTS[CFG.test])({ role = ROLE, seats = Seats, carFollow = CarFollow, doors = Doors, items = Items, health = Health, pause = Pause, trunk = Trunk, invsave = InvSave, cutscene = Cutscene, carparts = CarParts, dialogue = Dialogue,
         drive = tonumber(CFG.carDrive), map = CFG.map, peers = function() return Session.peers() end })
     table.insert(Session.handlers, WalkTest.onMessage)
 end
@@ -80,7 +82,7 @@ local function gameTick()
     local world = UEHelpers.GetWorld()
     local worldName = valid(world) and world:GetFName():ToString() or "nil"
     if worldName ~= lastWorld then
-        lastWorld = worldName; CarFollow.reset(); Doors.reset(); Items.reset(); Health.mapChanged(worldName); Pause.reset(); Trunk.reset(); CarParts.reset()
+        lastWorld = worldName; CarFollow.reset(); Doors.reset(); Items.reset(); Health.mapChanged(worldName); Pause.reset(); Trunk.reset(); CarParts.reset(); Dialogue.reset()
     end
     Session.tick(worldName, tick)
     if CFG.block ~= "off" then Blocklist.apply(ROLE) end
@@ -97,6 +99,7 @@ local function gameTick()
         Trunk.tick()
         InvSave.tick()
         CarParts.tick()
+        Dialogue.tick()
         if WalkTest then WalkTest.tick(Session.peers()) end
     end
     if tick % 8 == 0 then Session.status(worldName) end

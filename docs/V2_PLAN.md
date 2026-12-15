@@ -188,8 +188,8 @@ mods must match its ABI.
    - Not checked by a person: holding E to revive (read with `IsInputKeyDown`), the explosion on player 2's screen.
 5. **The rest of a run.** Trunk and inventory, pause, intro and cutscenes, garage <-> zone travel and re-host,
    player 2's progress saved on the host.
-   Status 2026-12-15: every test below PASS on lan and bad_wifi. Open: story cutscenes after the opening (not
-   looked at yet), the checks by a person at the end of this list.
+   Status 2026-12-15: every test below PASS on lan and bad_wifi. Open: the checks by a person at the end of this
+   list, and the story's special scenes that need a real story save (see "Story dialogue").
    - Travel (C++ `Travel.cpp`, `session.lua`): the game changes maps natively (`UEngine::LoadMap` without "listen":
      route, team death, v1 notes), so the host's world came up standalone and player 2 was left in the menu. Now a
      LoadMap pre-hook on the host adds "listen" to every local map load except the main menu and loads it with
@@ -265,9 +265,23 @@ mods must match its ABI.
      door, takes a headlight out and puts one in; all 81 slots compared after each): lan exp470 PASS, bad_wifi
      exp471 PASS, screenshots: the rear bumper gone and back on both machines. The car test again: bad_wifi exp472
      PASS (seat error 144 uu, earlier runs 115).
+   - Story dialogue (`dialogue.lua`): after the opening there are no camera cutscenes (the only level sequence in
+     the game is `SEQ_OpeningCredits`); the story is told by voice lines with subtitles. The story maps' level
+     scripts (`Narrative_*`, `*_Mission_Sub`) queue dialogue sequences on overlap triggers and mission tasks
+     (`QueueDialogueSequenceToPlay`, `DispatchEvent`), and the garage and the runs have their own (Oppy's return
+     and on-run lines). Every machine has its own `BP_DialogueManager_C`; player 2 has none of the host's missions.
+     The host's manager asks its Blueprint for the speaking actor of every segment (`GetActorForSpeaker`, hooked):
+     the first segment sends `dlg play <sequence>`, player 2 plays it with its own manager (`PlaySequence`: voice
+     and subtitles there). A sequence player 2's own game starts is stopped on the next tick, before its subtitle.
+     Test `-Test dialogue` (the host plays two Oppy lines, player 2's game starts one of its own): lan exp476/477
+     PASS, bad_wifi exp478 PASS; screenshots: the same subtitle on both screens. Intro again: bad_wifi exp479
+     PASS. Not looked at: the story maps' scenes that move the player (the vault's `Call Teleport 1..5` in
+     `Narrative_Rocky_InsideVault_Dragon_08_Mission_Sub`), the ending, and story triggers player 2 enters alone
+     (the host's level script sees player 2's character in its trigger volumes too): they need a story save.
    - Not checked by a person: the trunk in the game's own menu (the tests move items with the containers'
      functions), the pause note text on screen, pressing E for real in the opening, parts changed in the garage's
-     own menu and with the repair tools (the test uses the containers' functions).
+     own menu and with the repair tools (the test uses the containers' functions), story lines heard by ear
+     (voice on player 2's car or character, volume).
 6. **Steam.** Join by Steam invite through the Steam relay (no port, no VPN). Needs a second Steam account or the
    friend for the real test; loopback mode for automated tests.
 7. **Playtest with the friend**, then release.

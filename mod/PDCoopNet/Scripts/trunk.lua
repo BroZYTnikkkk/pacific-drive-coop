@@ -326,7 +326,7 @@ return function(ctx)
     -- for tests and invsave.lua
     T.slotsOf, T.encode, T.container, T.create, T.removeKey = slotsOf, encode, container, create, removeKey
     -- for invsave.lua (player 2's pockets saved on the host)
-    T.decode, T.rebuild, T.takeDirty = decode, rebuild, takeDirty
+    T.decode, T.rebuild, T.takeDirty, T.keyOf = decode, rebuild, takeDirty, keyOf
     function T.text() local c = container(); return c and encode((slotsOf(c))) or nil end
     return T
 end

@@ -188,9 +188,8 @@ mods must match its ABI.
    - Not checked by a person: holding E to revive (read with `IsInputKeyDown`), the explosion on player 2's screen.
 5. **The rest of a run.** Trunk and inventory, pause, intro and cutscenes, garage <-> zone travel and re-host,
    player 2's progress saved on the host.
-   Status 2026-12-15: every test below PASS on lan and bad_wifi. Open: the car's parts (each machine has its own
-   `Inventory_CarEquipped`: the host's had 44 slots, player 2's 81 with other values), story cutscenes after the
-   opening (not looked at yet), the checks by a person at the end of this list.
+   Status 2026-12-15: every test below PASS on lan and bad_wifi. Open: story cutscenes after the opening (not
+   looked at yet), the checks by a person at the end of this list.
    - Travel (C++ `Travel.cpp`, `session.lua`): the game changes maps natively (`UEngine::LoadMap` without "listen":
      route, team death, v1 notes), so the host's world came up standalone and player 2 was left in the menu. Now a
      LoadMap pre-hook on the host adds "listen" to every local map load except the main menu and loads it with
@@ -254,8 +253,21 @@ mods must match its ABI.
      player 2 who rode along again 1 s later (hooked `CommandEnterCar`). exp461 (lan) PASS, screenshots: player 2
      in the passenger seat with its own view, the title card on both. bad_wifi exp465 PASS; the travel test again
      after these changes: exp466 PASS.
+   - Car parts (`carparts.lua`): every machine has its own `Inventory_CarEquipped` (a `UNamedItemContainer`, 81
+     slots by name, 44 filled on the basic car) and its car manager puts that container's parts on the car as local
+     actors (manifestations, role Authority on player 2 too: not replicated; probe exp469). Both test copies start
+     with the same basic car, a real run would not. The host sends its slots with state (`parts s`, latest-only lane,
+     again every 5 s) when its container changes (hooked) or a state changed (checked once a second: fuel and damage
+     change without a container event); player 2 makes its container the same slot by slot (another part: replaced;
+     the same part: only the state written, no new part actor). Player 2's own changes go to the host (`parts p`): a
+     part put in or taken out, a state that went up (repair, refuel, charge); damage is the host's. Test
+     `-Test carparts` (host damages a door, takes the rear bumper off and puts a damaged one on; player 2 repairs the
+     door, takes a headlight out and puts one in; all 81 slots compared after each): lan exp470 PASS, bad_wifi
+     exp471 PASS, screenshots: the rear bumper gone and back on both machines. The car test again: bad_wifi exp472
+     PASS (seat error 144 uu, earlier runs 115).
    - Not checked by a person: the trunk in the game's own menu (the tests move items with the containers'
-     functions), the pause note text on screen, pressing E for real in the opening.
+     functions), the pause note text on screen, pressing E for real in the opening, parts changed in the garage's
+     own menu and with the repair tools (the test uses the containers' functions).
 6. **Steam.** Join by Steam invite through the Steam relay (no port, no VPN). Needs a second Steam account or the
    friend for the real test; loopback mode for automated tests.
 7. **Playtest with the friend**, then release.

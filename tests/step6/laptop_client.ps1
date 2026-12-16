@@ -1,7 +1,7 @@
 ﻿# Step 6, the second PC: player 2 joins the host through Steam (no IP, no port). Put this script into the root of
 # the game copy on the second PC (next to PenDriverPro.exe), sign in to Steam there with the second account (a friend
 # of the host's account), then run:
-#   powershell -ExecutionPolicy Bypass -File laptop_client.ps1 -Name exp500 [-Test walk] [-App 480] [-Minutes 10]
+#   powershell -ExecutionPolicy Bypass -File laptop_client.ps1 -Name exp500 [-Test walk] [-App 480] [-Minutes 10] [-Join <id>]
 # The host PC runs: run_pair.ps1 -Name exp500 -Transport steam -RemoteClient -SteamApp 480 -Test walk
 # What it does: the copy runs as app 480 (Spacewar: any Steam account may run it; the host runs as 480 too), joins
 # the first friend hosting a co-op lobby, runs the same test as the host, and when it is done (or after -Minutes)
@@ -13,7 +13,8 @@ param(
     [int]$Minutes = 10,
     [int]$CarDrive = 40,
     [string]$Transport = "steam",   # mock: a rehearsal on the host PC (with -Mock "slot=2 port=47002 host=... dir=...")
-    [string]$Mock = ""
+    [string]$Mock = "",
+    [string]$Join = "auto"          # auto: the first friend hosting; or the host's Steam id (76561...) to join it directly
 )
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
@@ -31,7 +32,7 @@ if ($Transport -eq "steam" -and -not (Get-Process steam -ErrorAction SilentlyCon
 if (Get-Process PenDriverPro-Win64-Shipping -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$root\*" }) { throw "this game copy is already running: close it first" }
 
 WriteNoBom (Join-Path $bin "steam_appid.txt") $App
-WriteNoBom (Join-Path $mods "PDCoopNet\session.txt") "role = client`ntransport = $Transport`njoin = auto`nmock = $Mock`ntest = $Test`ncarDrive = $CarDrive`n"
+WriteNoBom (Join-Path $mods "PDCoopNet\session.txt") "role = client`ntransport = $Transport`njoin = $Join`nmock = $Mock`ntest = $Test`ncarDrive = $CarDrive`n"
 $devTxt = Join-Path $mods "PDCoopDev\dev.txt"
 if (Test-Path (Join-Path $mods "PDCoopDev")) { WriteNoBom $devTxt "god`n" }
 
@@ -71,5 +72,5 @@ if (-not $p.HasExited) { Stop-Process -Id $p.Id -Confirm:$false; Start-Sleep 2 }
 Copy-Item $log (Join-Path $out "client2-UE4SS.log") -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $root "PenDriverPro\Saved\Logs\PenDriverPro.log") (Join-Path $out "client2-PenDriverPro.log") -ErrorAction SilentlyContinue
 if (Test-Path $shots) { Get-ChildItem $shots -Filter *.png | Where-Object { $_.LastWriteTime -gt $started } | ForEach-Object { Copy-Item $_.FullName (Join-Path $out "client2-$($_.Name)") } }
-foreach ($l in @(Select-String -Path (Join-Path $out "client2-UE4SS.log") -Pattern "[A-Z]+CHECK\||STEAMSTAT" -ErrorAction SilentlyContinue | Select-Object -Last 3)) { Say ($l.Line -replace '^.*\] ', '') }
+foreach ($l in @(Select-String -Path (Join-Path $out "client2-UE4SS.log") -Pattern "[A-Z]+CHECK\||STEAMSTAT|STEAM friends:|STEAM invite" -ErrorAction SilentlyContinue | Select-Object -Last 5)) { Say ($l.Line -replace '^.*\] ', '') }
 Say "logs and screenshots: $out"

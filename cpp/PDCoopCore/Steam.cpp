@@ -202,6 +202,11 @@ namespace PDCoop::Steam
             FriendNameF friend_name{};
             RichF rich{};
             FriendRichF friend_rich{};
+            using FriendRichAskF = void(__cdecl*)(void* self, uint64_t id);
+            using FriendStateF = int(__cdecl*)(void* self, uint64_t id);
+            FriendRichAskF friend_rich_request{};
+            FriendStateF friend_state{};
+            std::set<uint64_t> m_rich_asked;
             std::string m_last_scan{"-"};
             InviteF invite_f{};
             CfgIntF cfg_int{};
@@ -278,6 +283,9 @@ namespace PDCoop::Steam
                           sym("SteamAPI_RegisterCallback", register_callback);
                 if (!ok) error = "the game's steam_api64.dll lacks a function the bridge needs";
                 friend_rich = reinterpret_cast<FriendRichF>(GetProcAddress(m_dll, "SteamAPI_ISteamFriends_GetFriendRichPresence"));
+                friend_rich_request =
+                    reinterpret_cast<FriendRichAskF>(GetProcAddress(m_dll, "SteamAPI_ISteamFriends_RequestFriendRichPresence"));
+                friend_state = reinterpret_cast<FriendStateF>(GetProcAddress(m_dll, "SteamAPI_ISteamFriends_GetFriendPersonaState"));
             }
 
             auto ready() -> bool override
@@ -413,11 +421,15 @@ namespace PDCoop::Steam
             // A friend in this app: its lobby from the game info, else from its rich presence "connect"; with neither
             // (exp490: Steam gave the laptop no lobby for a friends-only lobby) lobby stays 0 and the caller joins
             // that friend directly by id (the host accepts its friends).
+            // exp494: "friends in games: none" for 10 min while the laptop's Steam showed the host "in game" with a
+            // Join button, so the scan logs every friend (persona state, whether the game info call answered) and
+            // a friend whose rich presence carries our "+connect_lobby" counts even without game info.
             auto friend_lobby(uint64_t& lobby, uint64_t& owner) -> bool override
             {
-                std::string scan;
+                auto list = friends();
+                std::string scan = " count=" + std::to_string(list.size());
                 bool found = false;
-                for (uint64_t f : friends())
+                for (uint64_t f : list)
                 {
                     struct
                     {
@@ -426,19 +438,23 @@ namespace PDCoop::Steam
                         uint16_t port, query;
                         uint64_t lobby;
                     } info{};
-                    if (!friend_game(m_friends, f, &info)) continue;
-                    uint64_t l = info.lobby;
+                    bool playing = friend_game(m_friends, f, &info);
+                    if (friend_rich_request && !m_rich_asked.count(f))
+                    {
+                        m_rich_asked.insert(f);
+                        friend_rich_request(m_friends, f);
+                    }
                     std::string connect;
                     if (friend_rich)
                         if (const char* c = friend_rich(m_friends, f, "connect")) connect = c;
-                    scan += " " + std::to_string(f) + ":app=" + std::to_string(info.game & 0xFFFFFF) + ",lobby=" +
-                            std::to_string(l) + ",connect='" + connect + "'";
-                    if (found || (info.game & 0xFFFFFF) != m_app) continue;
-                    if (!l)
-                    {
-                        auto at = connect.find("+connect_lobby ");
-                        if (at != std::string::npos) l = std::strtoull(connect.c_str() + at + 15, nullptr, 10);
-                    }
+                    int state = friend_state ? friend_state(m_friends, f) : -1;
+                    uint32_t app = playing ? uint32_t(info.game & 0xFFFFFF) : 0;
+                    scan += " " + std::to_string(f) + ":state=" + std::to_string(state) + ",playing=" + (playing ? "1" : "0") +
+                            ",app=" + std::to_string(app) + ",lobby=" + std::to_string(info.lobby) + ",connect='" + connect + "'";
+                    uint64_t l = playing ? info.lobby : 0;
+                    auto at = connect.find("+connect_lobby ");
+                    if (!l && at != std::string::npos) l = std::strtoull(connect.c_str() + at + 15, nullptr, 10);
+                    if (found || !((playing && app == m_app) || l)) continue;
                     lobby = l;
                     owner = f;
                     found = true;
@@ -446,7 +462,7 @@ namespace PDCoop::Steam
                 if (scan != m_last_scan)
                 {
                     m_last_scan = scan;
-                    log("STEAM friends in games:" + (scan.empty() ? std::string(" none") : scan));
+                    log("STEAM friends:" + scan);
                 }
                 return found;
             }

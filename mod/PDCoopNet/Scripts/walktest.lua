@@ -1,7 +1,8 @@
 -- Test only (session.txt: test = walk). Step 1 exit test: both players walk in turns; each side checks that the other
 -- player's body is where that player really is (positions exchanged over our channel), that it moved while walking,
 -- and takes screenshots of it (HighResShot -> <copy>/PenDriverPro/Saved/Screenshots/WindowsNoEditor).
--- Timeline after both are in (host decides, sends "walk <t0>" on the reliable lane; t in seconds from t0):
+-- Timeline after both are in (the host asks "walk 0" on the reliable lane until player 2 answers "walk ack"; t in
+-- seconds from that start):
 --   0..6 player 2 walks (3 s forward, 3 s back), the host watches until 9 (the start message and the movement
 --        both arrive late under lag); shot at 3 s
 --   9..15 the host walks, player 2 watches until 18; shot at 12 s
@@ -119,12 +120,24 @@ return function(ctx)
         if d > own.maxDist then own.maxDist = d end
     end
 
+    -- The start is a handshake: the host repeats "walk 0" until player 2 answers "walk ack", and both count from
+    -- there. A slow second PC (exp492: the laptop still loading the map) got the start 10 s late, walked after the
+    -- host had stopped watching and reported after the host had checked.
     function T.onMessage(e)
         if e.lane ~= "r" then return end
-        local start = e.data:match("^walk (%S+)")
-        if start and role == "client" then
+        if e.data == "walk ack" and role == "host" and not t0 then
             t0 = now()
-            log("WALKTEST start from host")
+            log("WALKTEST start (player 2 is ready)")
+            return
+        end
+        local start = e.data:match("^walk (%S+)")
+        if start and start ~= "ack" and role == "client" then
+            if not me() then return end   -- not in the map yet: the host asks again
+            PDC.send(0, "r", "walk ack")
+            if not t0 then
+                t0 = now()
+                log("WALKTEST start from host")
+            end
         end
         local phase, x, y, z = e.data:match("^wpos (%S+) (%S+) (%S+) (%S+)")
         if phase then remoteReport[phase] = { X = tonumber(x), Y = tonumber(y), Z = tonumber(z) } end
@@ -135,11 +148,15 @@ return function(ctx)
         if not t0 then
             if role == "host" and #(FindAllOf(CHARACTER_CLASS) or {}) >= 2 and next(peers) then
                 once("start", function()
-                    -- let player 2 settle for 5 s after its character appears
+                    -- let player 2 settle for 5 s after its character appears, then ask every 2 s until it answers
+                    local handle
                     ExecuteInGameThreadWithDelay(5000, function()
-                        t0 = now()
+                        log("WALKTEST asking player 2 to start")
                         PDC.send(0, "r", "walk 0")
-                        log("WALKTEST start")
+                        handle = LoopInGameThreadWithDelay(2000, function()
+                            if t0 then CancelDelayedAction(handle); return end
+                            PDC.send(0, "r", "walk 0")
+                        end)
                     end)
                 end)
             end

@@ -167,6 +167,7 @@ namespace PDCoop::Steam
             using PersonaF = const char*(__cdecl*)(void* self);
             using FriendNameF = const char*(__cdecl*)(void* self, uint64_t id);
             using RichF = bool(__cdecl*)(void* self, const char* key, const char* value);
+            using FriendRichF = const char*(__cdecl*)(void* self, uint64_t id, const char* key);
             using InviteF = void(__cdecl*)(void* self, uint64_t lobby);
             using CfgIntF = bool(__cdecl*)(void* self, int key, int32_t value);
             using InviteUserF = bool(__cdecl*)(void* self, uint64_t lobby, uint64_t user);
@@ -200,6 +201,8 @@ namespace PDCoop::Steam
             PersonaF persona{};
             FriendNameF friend_name{};
             RichF rich{};
+            FriendRichF friend_rich{};
+            std::string m_last_scan{"-"};
             InviteF invite_f{};
             CfgIntF cfg_int{};
             InviteUserF invite_user{};
@@ -274,6 +277,7 @@ namespace PDCoop::Steam
                           sym("SteamAPI_ISteamUtils_IsOverlayEnabled", overlay_enabled) &&
                           sym("SteamAPI_RegisterCallback", register_callback);
                 if (!ok) error = "the game's steam_api64.dll lacks a function the bridge needs";
+                friend_rich = reinterpret_cast<FriendRichF>(GetProcAddress(m_dll, "SteamAPI_ISteamFriends_GetFriendRichPresence"));
             }
 
             auto ready() -> bool override
@@ -406,8 +410,13 @@ namespace PDCoop::Steam
                 for (int i = 0; i < n; ++i) out.push_back(friend_by_index(m_friends, i, 4));
                 return out;
             }
+            // A friend in this app: its lobby from the game info, else from its rich presence "connect"; with neither
+            // (exp490: Steam gave the laptop no lobby for a friends-only lobby) lobby stays 0 and the caller joins
+            // that friend directly by id (the host accepts its friends).
             auto friend_lobby(uint64_t& lobby, uint64_t& owner) -> bool override
             {
+                std::string scan;
+                bool found = false;
                 for (uint64_t f : friends())
                 {
                     struct
@@ -418,12 +427,28 @@ namespace PDCoop::Steam
                         uint64_t lobby;
                     } info{};
                     if (!friend_game(m_friends, f, &info)) continue;
-                    if ((info.game & 0xFFFFFF) != m_app || info.lobby == 0) continue;
-                    lobby = info.lobby;
+                    uint64_t l = info.lobby;
+                    std::string connect;
+                    if (friend_rich)
+                        if (const char* c = friend_rich(m_friends, f, "connect")) connect = c;
+                    scan += " " + std::to_string(f) + ":app=" + std::to_string(info.game & 0xFFFFFF) + ",lobby=" +
+                            std::to_string(l) + ",connect='" + connect + "'";
+                    if (found || (info.game & 0xFFFFFF) != m_app) continue;
+                    if (!l)
+                    {
+                        auto at = connect.find("+connect_lobby ");
+                        if (at != std::string::npos) l = std::strtoull(connect.c_str() + at + 15, nullptr, 10);
+                    }
+                    lobby = l;
                     owner = f;
-                    return true;
+                    found = true;
                 }
-                return false;
+                if (scan != m_last_scan)
+                {
+                    m_last_scan = scan;
+                    log("STEAM friends in games:" + (scan.empty() ? std::string(" none") : scan));
+                }
+                return found;
             }
             auto invite(uint64_t lobby) -> bool override
             {
@@ -1076,7 +1101,7 @@ namespace PDCoop::Steam
             {
                 g.next_find = now + 2000;
                 uint64_t lobby = 0, owner = 0;
-                if (g.link->friend_lobby(lobby, owner))
+                if (g.link->friend_lobby(lobby, owner) && lobby)
                 {
                     log("STEAM friend " + std::to_string(owner) + " (" + g.link->name_of(owner) + ") hosts lobby " +
                         std::to_string(lobby) + ": joining");
@@ -1084,6 +1109,14 @@ namespace PDCoop::Steam
                     g.lobby = lobby;
                     g.join_sent = true;
                     g.state = "joining";
+                }
+                else if (owner)
+                {
+                    g.host_id = owner;
+                    g.link->accept(owner);
+                    g.state = "joined";
+                    log("STEAM friend " + std::to_string(owner) + " (" + g.link->name_of(owner) +
+                        ") plays this game but shows no lobby: joining it directly");
                 }
             }
             bool ok = false;

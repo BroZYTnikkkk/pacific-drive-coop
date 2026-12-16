@@ -284,7 +284,8 @@ mods must match its ABI.
      (voice on player 2's car or character, volume).
 6. **Steam.** Join by Steam invite through the Steam relay (no port, no VPN). Needs a second Steam account or the
    friend for the real test; loopback mode for automated tests.
-   Status 2026-12-15: the bridge works on one PC (mock) and its host side on real Steam; the two-PC test is next.
+   Status 2026-12-16: two PCs play over real Steam (join by Steam id and by "Join game" from the friends list,
+   walk test PASS); auto-find of a hosting friend does not work on the laptop yet.
    - The game has no Steam net driver (only IpNetDriver), so `Steam.cpp` in PDCoopCore is a UDP bridge inside the
      game (owner's choice 2026-12-15: in the game, not a separate program): it carries the UE connection (Steam
      channel 0) and our ENet channel (1) over Steam Networking Messages (Valve's relay), keep-alive on 2. The host
@@ -313,8 +314,23 @@ mods must match its ABI.
      Tests: invite while running exp486 lan / exp488 bad_wifi PASS, launch by invite exp487 PASS, dialogue through
      the bridge with an invite exp489 PASS. The note screenshot (exp489) caught the loading screen: the note is
      shown too early (5 s after the map name changes, the map was still loading); to fix.
-   - Open: the two-PC test (real invites, overlay, Join game), the note timing, a way to choose host / join in the
-     game instead of session.txt.
+   - Two PCs over real Steam, 2026-12-16 (owner's laptop as player 2, account unqu2i, both as app 480; logs in
+     results\exp490..497 and C:\PDCoop\laptop):
+     - exp490: `join = auto` found nothing. exp494/497 show why: on the laptop `GetFriendCount(immediate)` is 0
+       the whole time, while its Steam UI lists the host "in game" with a Join button (on the host PC the same
+       call lists all 17 friends, unqu2i included). Unknown cause (new limited account?). The scan now logs the
+       count and every friend, takes a rich presence `+connect_lobby` alone, and joins a friend in this app
+       directly when it shows no lobby; none of that helps while the count is 0.
+     - exp491: the laptop closed its window during loading (a click queued while it was not responding).
+     - exp492: joined by the host's Steam id, connected (dropped 0, laptop posError 0.1) but failed the walk test:
+       the slow laptop got the start 10 s late. The walk test start is now a handshake ("walk 0" until "walk ack").
+     - exp495: join by id, walk PASS (other moved 1013 uu, position error 1.7 uu). `laptop_client.ps1 -Join <id>`.
+     - exp497: "Join game" from the laptop's Steam friends list (callback 337) -> lobby -> walk PASS on both
+       sides (host: other moved 809 uu, error 0.1; laptop: 516 uu, error 0.1), dropped 0.
+     - Not checked yet: an invite sent from the host (Steam hides "Invite to game" while the friend lacks the game:
+       recheck with the real app id), the F7 overlay dialog on the host.
+   - Open: auto-find on the laptop (count 0), the host invite with the real app, the note timing, a way to choose
+     host / join in the game instead of session.txt.
 7. **Playtest with the friend**, then release.
 
 ## Carried over from v1 (knowledge, not code)

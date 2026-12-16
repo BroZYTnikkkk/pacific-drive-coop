@@ -72,5 +72,5 @@ if (-not $p.HasExited) { Stop-Process -Id $p.Id -Confirm:$false; Start-Sleep 2 }
 Copy-Item $log (Join-Path $out "client2-UE4SS.log") -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $root "PenDriverPro\Saved\Logs\PenDriverPro.log") (Join-Path $out "client2-PenDriverPro.log") -ErrorAction SilentlyContinue
 if (Test-Path $shots) { Get-ChildItem $shots -Filter *.png | Where-Object { $_.LastWriteTime -gt $started } | ForEach-Object { Copy-Item $_.FullName (Join-Path $out "client2-$($_.Name)") } }
-foreach ($l in @(Select-String -Path (Join-Path $out "client2-UE4SS.log") -Pattern "[A-Z]+CHECK\||STEAMSTAT|STEAM friends:|STEAM invite" -ErrorAction SilentlyContinue | Select-Object -Last 5)) { Say ($l.Line -replace '^.*\] ', '') }
+foreach ($l in @(Select-String -Path (Join-Path $out "client2-UE4SS.log") -Pattern "STEAM friends:|STEAM invite|STEAM in lobby" -ErrorAction SilentlyContinue | Select-Object -First 4) + @(Select-String -Path (Join-Path $out "client2-UE4SS.log") -Pattern "[A-Z]+CHECK\||STEAMSTAT" -ErrorAction SilentlyContinue | Select-Object -Last 2)) { Say ($l.Line -replace '^.*\] ', '') }
 Say "logs and screenshots: $out"

@@ -5,6 +5,9 @@
 #                                 [-Transport direct|mock|steam] [-RemoteClient] [-SteamApp 480]
 # -Invite (mock): player 2 waits for an invite, the host invites it when its lobby opens. -LaunchInvite (mock): player 2
 # has no role in session.txt and is started as Steam starts a game for an accepted invite ("+connect_lobby <id>").
+# -Auto (mock): both copies choose their role in the game (role = auto): the host's copy starts the game from the
+# menu by itself (autoStart, like a player pressing Continue) and invites player 2, whose copy takes the invite in
+# the menu.
 # -RemoteClient: player 2 is another PC (tests/step6/laptop_client.ps1 there): only the host is started and judged
 # here. -SteamApp: the app id the host copy runs as (480 = Spacewar, for a second Steam account that does not own
 # the game), put back at the end.
@@ -26,6 +29,7 @@ param(
     [switch]$RemoteClient,
     [switch]$Invite,
     [switch]$LaunchInvite,
+    [switch]$Auto,
     [string]$SteamApp = "",
     [int]$CarDrive = 40,
     [switch]$Keep,
@@ -124,7 +128,7 @@ $hostExtra, $clientExtra = "", ""
 if ($Transport -eq "mock") {
     $hostExtra = "transport = mock`nuePort = $uePort`nmock = slot=1 port=$hostMock dir=$mockDir`n"
     $clientExtra = "transport = mock`njoin = auto`nmock = slot=2 port=47002 host=$clientMockHost dir=$mockDir`n"
-    if ($Invite) {
+    if ($Invite -or $Auto) {
         $hostExtra += "autoInvite = 900000002`n"
         $clientExtra = $clientExtra -replace "join = auto", "join = invite"
     }
@@ -134,8 +138,10 @@ elseif ($Transport -eq "steam") {
     $hostExtra = "transport = steam`nuePort = $uePort`n"
     $clientExtra = "transport = steam`njoin = auto`n"
 }
-WriteNoBom (Join-Path (Bin "client1") "ue4ss\Mods\PDCoopNet\session.txt") "role = host`nmap = $Map`nchanPort = $chanPort`ntest = $Test`ntraceCalls = $HostTraceCalls`ncarDrive = $CarDrive`n$hostExtra"
-$client2Role = if ($LaunchInvite) { "off" } else { "client" }
+$hostRole = if ($Auto) { "auto" } else { "host" }
+if ($Auto) { $hostExtra += "autoStart = on`n" }
+WriteNoBom (Join-Path (Bin "client1") "ue4ss\Mods\PDCoopNet\session.txt") "role = $hostRole`nmap = $Map`nchanPort = $chanPort`ntest = $Test`ntraceCalls = $HostTraceCalls`ncarDrive = $CarDrive`n$hostExtra"
+$client2Role = if ($LaunchInvite) { "off" } elseif ($Auto) { "auto" } else { "client" }
 WriteNoBom (Join-Path (Bin "client2") "ue4ss\Mods\PDCoopNet\session.txt") "role = $client2Role`naddress = 127.0.0.1:$clientUe`nchanHost = 127.0.0.1`nchanPort = $clientChan`ntraceSpawns = $TraceSpawns`ntraceCalls = $TraceCalls`nblock = $Block`ntest = $Test`ncarDrive = $CarDrive`n$clientExtra"
 Say "name=$Name profile='$Profile' transport=$Transport ue=$clientUe chan=$clientChan mockHost=$clientMockHost traceSpawns='$TraceSpawns' traceCalls='$TraceCalls' block=$Block"
 
@@ -196,7 +202,8 @@ try {
     if ($Test -eq "walk") {
         foreach ($copy in "client1", "client2") {
             $shots = Join-Path $Root "$copy\PenDriverPro\Saved\Screenshots\WindowsNoEditor"
-            if (Test-Path $shots) { Get-ChildItem $shots -Filter *.png | Remove-Item -Confirm:$false }
+            # only older runs' shots: this run's note / menu-hint shots are already there (exp498 lost them)
+            if (Test-Path $shots) { Get-ChildItem $shots -Filter *.png | Where-Object { $_.LastWriteTime -lt $startedAt } | Remove-Item -Confirm:$false }
         }
         $deadline = (Get-Date).AddSeconds(180)
         while ((Get-Date) -lt $deadline) {

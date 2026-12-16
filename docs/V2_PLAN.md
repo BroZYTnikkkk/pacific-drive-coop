@@ -296,7 +296,7 @@ mods must match its ABI.
      call results and session accepts are polled; the host accepts lobby members and friends every second).
      Players show as playing Pacific Drive. The game runs without its Steam license too (SteamAPI_Init fails, the
      menu comes up: checked on a test copy), so test copies on a second account run as app 480 (Spacewar).
-   - Settings: `transport = steam | mock`, `join = auto`, `uePort`, `mock = slot=.. port=.. host=.. dir=..`.
+   - Settings: `role = auto`, `transport = steam | mock`, `join = auto`, `uePort`, `mock = slot=.. port=.. host=.. dir=..`.
    - Mock (one Steam account cannot talk to itself): ids 900000000 + slot, datagrams over localhost UDP, lobbies as
      files, strangers' messages held until accepted. `run_pair.ps1 -Transport mock` puts the chaos relay between
      the two bridges. Walk lan exp480 PASS, car bad_wifi exp481 PASS (10/10 seat cycles), travel bad_wifi exp482
@@ -329,8 +329,18 @@ mods must match its ABI.
        sides (host: other moved 809 uu, error 0.1; laptop: 516 uu, error 0.1), dropped 0.
      - Not checked yet: an invite sent from the host (Steam hides "Invite to game" while the friend lacks the game:
        recheck with the real app id), the F7 overlay dialog on the host.
-   - Open: auto-find on the laptop (count 0), the host invite with the real app, the note timing, a way to choose
-     host / join in the game instead of session.txt.
+   - Role chosen in the game (2026-12-16; `role = auto`, now the default, means transport steam): until the
+     player chooses, only the bridge runs. A map load out of the main menu (Play / Continue) makes the player the
+     host: decided in the LoadMap pre-hook, before PDCoopCore's travel hook, so that load listens (exp498: LOADMAP
+     RB_Garage listen=true). An invite accepted or "Join game" used in the menu, or F8 there, makes it player 2. A
+     text block of ours at the bottom of the menu says so (the HUD note list does not exist in the menu, and the
+     version box squeezes text to a few pixels). The modules are built when the role is chosen (`begin(role)`).
+     `run_pair.ps1 -Auto` (mock): the host's copy starts the game from the menu by itself (`autoStart`), player 2
+     takes the invite in the menu. exp498/499/501-505 walk lan PASS.
+   - The host's lobby note waits for the loading screen's `K2_OnLevelReady` (+1.5 s; 40 s without it): exp499
+     shows it over the HUD in the garage, not on the loading screen.
+   - Open: auto-find on the laptop (count 0), the host invite with the real app, switching role without a restart
+     (an invite reaching a host or a player already in a game still asks for a restart).
 7. **Playtest with the friend**, then release.
 
 ## Carried over from v1 (knowledge, not code)

@@ -15,7 +15,8 @@ local MENU = "RB_MainMenu"
 return function(ctx)
     local cfg, role = ctx.cfg, ctx.role
     local S = { handlers = {} }   -- handlers: function(event) for every other channel message
-    local menuTicks, opened, lastOpenTick = 0, false, -1000
+    -- open = off (role chosen in the game): the player starts the game from the menu, nothing opens a map by itself
+    local menuTicks, opened, lastOpenTick = 0, cfg.open == "off", -1000
     local chanOpen, chanPeers = false, {}
     local spawnedFor = {}
     local lastWorld = nil
@@ -27,6 +28,26 @@ return function(ctx)
     local bridge = { on = cfg.transport == "steam" or cfg.transport == "mock", ready = cfg.transport ~= "steam" and cfg.transport ~= "mock",
                      lastState = nil, nextStatus = 0, lobby = "0", invited = false, inviteKey = false }
     local INVITE_NOTE = "PDCoopInvite"
+    -- the loading screen says when the level is ready (exp489: 5 s after the world changed, the screen was still up)
+    local LEVEL_READY = "/Game/UI/System/LoadingScreen.LoadingScreen_C:K2_OnLevelReady"
+    local ready = { hooked = false, nextTry = 0, world = nil, at = 0 }
+    local function hookLevelReady()
+        if ready.hooked or PDC.now() < ready.nextTry then return end
+        ready.nextTry = PDC.now() + 2000
+        ready.hooked = pcall(RegisterHook, LEVEL_READY, function()
+            local w = UEHelpers.GetWorld()
+            ready.world = valid(w) and w:GetFName():ToString() or "nil"
+            ready.at = PDC.now()
+            log("LEVEL ready: %s", ready.world)
+        end)
+        if ready.hooked then log("LEVEL hooked %s", LEVEL_READY) end
+    end
+    -- the level of this world is up and the loading screen has had time to fade (or, without the event, 40 s passed)
+    function S.levelReady(worldName)
+        hookLevelReady()
+        if ready.world == worldName and ready.at >= (bridge.worldAt or 0) - 1000 then return PDC.now() - ready.at > 1500 end
+        return PDC.now() - (bridge.worldAt or 0) > 40000
+    end
     if bridge.on then
         local ok, err = PDC.steamStart(cfg.transport, cfg.mock or "")
         if ok and role == "host" then ok, err = PDC.steamHost(tonumber(cfg.uePort), tonumber(cfg.chanPort))
@@ -36,6 +57,7 @@ return function(ctx)
     local function bridgeTick(worldName)
         if not bridge.on then return end
         if worldName ~= bridge.world then bridge.world, bridge.worldAt = worldName, PDC.now() end
+        hookLevelReady()
         PDC.steamTick()
         for _, line in ipairs(PDC.steamLog()) do log("%s", line) end
         local st = PDC.steamStatus()
@@ -44,7 +66,7 @@ return function(ctx)
             bridge.lastState = st.state
         end
         -- host: the lobby is open (note on screen; a test may invite a friend right away); F7 opens Steam's invites
-        if role == "host" and st.lobby ~= "0" and st.lobby ~= bridge.lobby and S.inGame(worldName) and PDC.now() - (bridge.worldAt or 0) > 5000 then
+        if role == "host" and st.lobby ~= "0" and st.lobby ~= bridge.lobby and S.inGame(worldName) and S.levelReady(worldName) then
             bridge.lobby = st.lobby
             Util.note(INVITE_NOTE, "Co-op: friends can join you through Steam (F7: invite)")
             if cfg.test ~= "" then
